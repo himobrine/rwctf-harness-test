@@ -1,8 +1,12 @@
 name: ci
 
 on:
+  workflow_dispatch:
   push:
   pull_request:
+
+permissions:
+  contents: write
 
 jobs:
   test:
