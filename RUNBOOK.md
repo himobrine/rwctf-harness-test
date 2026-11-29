@@ -66,6 +66,20 @@ docker run --rm --env-file .env \
   ghcr.io/<owner>/rwctf-harness:latest
 ```
 
+### Hosted attempt
+
+If the platform starts the container and injects `BENCHMARK_BASE_URL` and
+`BENCHMARK_TOKEN`, it enters solver mode automatically and works through the
+attempt API until `finish` or `MAX_RUN_SECONDS` (default 5.5 h):
+
+```bash
+docker logs -f <container>
+```
+
+Look for `=== <unique_code>` blocks, `submitted N flag(s)` and the final
+`finish` response. An early `attempt token is missing or invalid` means the
+injected token was rejected (404 `task_not_found`).
+
 CI enforces `< 3,000,000,000` uncompressed bytes (`docker save`). The data
 volume must be writable by
 UID/GID `10001`:
