@@ -288,6 +288,9 @@ Image properties:
 
 Ghidra/angr are intentionally omitted to stay below the 3 GB limit.
 
+The GHCR package is private by default: make it public in the package
+settings, or supply the platform a pull token with `read:packages`.
+
 ### Endpoint mode
 
 ```bash

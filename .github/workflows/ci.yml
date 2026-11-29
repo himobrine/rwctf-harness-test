@@ -3,10 +3,12 @@ name: ci
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
   pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:

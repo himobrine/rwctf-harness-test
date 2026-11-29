@@ -109,9 +109,10 @@ for name in ("pwn", "z3", "capstone", "unicorn", "Crypto", "scapy"):
     except Exception as exc:
         print(f"{name}: FAILED {exc}")
 PY
-        for command in nmap gdb gdb-multiarch sqlmap ffuf gobuster nuclei radare2 rizin \
-                       ruby node npm john hashcat binwalk foremost exiftool steghide \
-                       seccomp-tools one_gadget zsteg file strings objdump; do
+        for command in nmap gdb gdb-multiarch sqlmap ffuf gobuster nuclei \
+                       radare2 rabin2 r2 checksec ruby node npm john hashcat \
+                       binwalk foremost exiftool steghide seccomp-tools one_gadget \
+                       zsteg file strings objdump readelf; do
             if command -v "$command" >/dev/null 2>&1; then
                 echo "$command: $(command -v "$command")"
             else

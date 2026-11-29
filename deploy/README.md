@@ -30,6 +30,14 @@ mkdir -p data
 sudo chown -R 10001:10001 data
 ```
 
+The GHCR package is **private by default**. Either make it public
+(package settings → Change visibility) or give the platform a pull secret:
+
+```bash
+# fine-grained PAT with read:packages, used as the registry password
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+```
+
 ## 1. Configure secrets
 
 ```bash
