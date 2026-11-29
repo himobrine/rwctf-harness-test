@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.agent.autonomy import AutonomousController, action_signature
+from app.agent.flags import is_placeholder_flag
 from app.config import Settings
 from app.contract.adapter import TurnInput, state_flag_payload
 from app.core.compression import maybe_compress
@@ -666,6 +667,8 @@ class AgentLoop:
             return False, "flag is too long"
         if any(ord(char) < 32 for char in flag):
             return False, "flag contains control characters"
+        if is_placeholder_flag(flag):
+            return False, "flag is a placeholder, not a solved flag"
         if flag_format and "{" in flag_format and "}" in flag_format:
             prefix = flag_format.split("{", 1)[0]
             suffix = flag_format.split("}", 1)[1]

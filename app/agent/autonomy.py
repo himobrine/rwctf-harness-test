@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
 
+from app.agent.flags import is_placeholder_flag
 from app.core.state import AgentState
 from app.models.base import Decision
 
@@ -320,6 +321,9 @@ class AutonomousController:
         candidates.extend(str(item) for item in (observation.get("key_findings") or []))
         for candidate in candidates:
             for flag in _FLAG_PATTERN.findall(candidate):
-                if flag not in state.rejected_flags:
-                    return flag
+                if flag in state.rejected_flags:
+                    continue
+                if is_placeholder_flag(flag):
+                    continue
+                return flag
         return None

@@ -47,3 +47,22 @@ def test_curl_rejects_non_target_host(tmp_path: Path) -> None:
     )
     assert result.status == "error"
     assert "does not match" in result.summary
+
+def test_flag_format_placeholder_is_ignored() -> None:
+    controller = AutonomousController()
+    state = AgentState(match_id="m1", challenge_id="c1")
+
+    placeholder = {
+        "summary": "Flag format: rwctf{...}",
+        "key_findings": ["rwctf{...}"],
+    }
+    assert controller._flag_from_observation(placeholder, state) is None
+
+    real = {
+        "summary": "found rwctf{corrupted_gi_works}",
+        "key_findings": ["rwctf{corrupted_gi_works}"],
+    }
+    assert (
+        controller._flag_from_observation(real, state)
+        == "rwctf{corrupted_gi_works}"
+    )
