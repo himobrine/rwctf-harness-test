@@ -2,15 +2,20 @@
 set -euo pipefail
 
 ROOT=/app
-MODE="${1:-${MODE:-}}"
-if [[ -z "$MODE" ]]; then
-    # Hosted harness: the platform injects the attempt API and token, so the
-    # container must drive the attempt itself instead of waiting for calls.
-    if [[ -n "${BENCHMARK_TOKEN:-}${ARENA_SOLVER_TOKEN:-}${BENCHMARK_BASE_URL:-}${ARENA_SOLVER_BASE_URL:-}" ]]; then
-        MODE=solver
-    else
-        MODE=endpoint
-    fi
+
+# Hosted harness: the platform injects the attempt API and token, so the
+# container must drive the attempt itself instead of waiting for calls.
+# Precedence: MODE env > explicit command arg (other than "endpoint") >
+# BENCHMARK_*/ARENA_SOLVER_* presence > command arg > endpoint.
+HOSTED_ENV="${BENCHMARK_TOKEN:-}${BENCHMARK_BASE_URL:-}${ARENA_SOLVER_TOKEN:-}${ARENA_SOLVER_BASE_URL:-}"
+if [[ -n "${MODE:-}" ]]; then
+    MODE="$MODE"
+elif [[ -n "${1:-}" && "$1" != "endpoint" ]]; then
+    MODE="$1"
+elif [[ -n "$HOSTED_ENV" ]]; then
+    MODE=solver
+else
+    MODE="${1:-endpoint}"
 fi
 PORT="${PORT:-8000}"
 DATA_DIR="${DATA_DIR:-/app/data}"
@@ -56,6 +61,8 @@ wait_for_agent() {
     return 1
 }
 
+echo "harness mode: $MODE"
+
 case "$MODE" in
     endpoint)
         exec python3 -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
@@ -88,6 +95,8 @@ case "$MODE" in
             echo "local endpoint failed to become healthy" >&2
             exit 2
         fi
+
+        echo "arena api: $SOLVER_BASE_URL"
 
         # Keep the token out of argv (visible in ps); the solver reads it from env.
         export ARENA_SOLVER_BASE_URL="$SOLVER_BASE_URL"
