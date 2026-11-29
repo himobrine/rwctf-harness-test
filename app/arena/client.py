@@ -42,6 +42,8 @@ class ArenaChallenge:
     flag_format: str | None = None
     status: str = ""
     solved: bool = False
+    flag_count: int = 1
+    correct_flag_count: int = 0
     target: dict[str, Any] | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
@@ -150,20 +152,18 @@ def _parse_challenge(item: Any) -> ArenaChallenge | None:
         _first(item, "correct_flag_count", "correctFlagCount", default=0),
         0,
     )
-    solved = (
-        _as_bool(
-            _first(
-                item,
-                "is_completed",
-                "isCompleted",
-                "solved",
-                "is_solved",
-                default=False,
-            )
+    completed = _as_bool(
+        _first(
+            item,
+            "is_completed",
+            "isCompleted",
+            "solved",
+            "is_solved",
+            default=False,
         )
-        or correct_count > 0
-        or status in {"solved", "completed", "done"}
     )
+    # A challenge may declare several flag slots; only is_completed ends it.
+    solved = completed or status in {"solved", "completed", "done"}
     target = _parse_target(
         _first(
             item,
@@ -200,6 +200,11 @@ def _parse_challenge(item: Any) -> ArenaChallenge | None:
         flag_format=str(flag_format) if flag_format is not None else None,
         status=status,
         solved=solved,
+        flag_count=max(
+            1,
+            _as_int(_first(item, "flag_count", "flagCount", default=1), 1),
+        ),
+        correct_flag_count=correct_count,
         target=target,
         raw=item,
     )

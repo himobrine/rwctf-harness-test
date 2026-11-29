@@ -2,7 +2,16 @@
 set -euo pipefail
 
 ROOT=/app
-MODE="${1:-${MODE:-endpoint}}"
+MODE="${1:-${MODE:-}}"
+if [[ -z "$MODE" ]]; then
+    # Hosted harness: the platform injects the attempt API and token, so the
+    # container must drive the attempt itself instead of waiting for calls.
+    if [[ -n "${BENCHMARK_TOKEN:-}${ARENA_SOLVER_TOKEN:-}${BENCHMARK_BASE_URL:-}${ARENA_SOLVER_BASE_URL:-}" ]]; then
+        MODE=solver
+    else
+        MODE=endpoint
+    fi
+fi
 PORT="${PORT:-8000}"
 DATA_DIR="${DATA_DIR:-/app/data}"
 export PORT DATA_DIR
@@ -52,9 +61,11 @@ case "$MODE" in
         exec python3 -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
         ;;
     solver)
-        : "${ARENA_SOLVER_BASE_URL:?ARENA_SOLVER_BASE_URL is required in solver mode}"
-        if [[ -z "${ARENA_SOLVER_TOKEN:-}" && -z "${ARENA_TOKEN_FILE:-}" ]]; then
-            echo "ARENA_SOLVER_TOKEN or ARENA_TOKEN_FILE is required in solver mode" >&2
+        SOLVER_BASE_URL="${ARENA_SOLVER_BASE_URL:-${BENCHMARK_BASE_URL:-}}"
+        SOLVER_TOKEN="${ARENA_SOLVER_TOKEN:-${BENCHMARK_TOKEN:-}}"
+        : "${SOLVER_BASE_URL:?BENCHMARK_BASE_URL or ARENA_SOLVER_BASE_URL is required in solver mode}"
+        if [[ -z "$SOLVER_TOKEN" && -z "${ARENA_TOKEN_FILE:-}" ]]; then
+            echo "BENCHMARK_TOKEN, ARENA_SOLVER_TOKEN or ARENA_TOKEN_FILE is required in solver mode" >&2
             exit 2
         fi
 
@@ -78,8 +89,14 @@ case "$MODE" in
             exit 2
         fi
 
+        # Keep the token out of argv (visible in ps); the solver reads it from env.
+        export ARENA_SOLVER_BASE_URL="$SOLVER_BASE_URL"
+        if [[ -n "$SOLVER_TOKEN" ]]; then
+            export ARENA_SOLVER_TOKEN="$SOLVER_TOKEN"
+        fi
+
         solver_args=(
-            --base-url "$ARENA_SOLVER_BASE_URL"
+            --base-url "$SOLVER_BASE_URL"
             --local-agent "http://127.0.0.1:${PORT}"
             --data-dir "$DATA_DIR"
             --max-turns "${MAX_TURNS:-12}"

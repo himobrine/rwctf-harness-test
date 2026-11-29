@@ -113,7 +113,19 @@ env:
   - {name: TOOL_FILE_SIZE_MB, required: false, default: "64", secret: false, description: 工具写文件上限}
   - {name: TOOL_NOFILE, required: false, default: "256", secret: false, description: 文件描述符上限}
 
-  # ---- solver 模式 ----
+  # ---- hosted / solver 模式 ----
+  - name: BENCHMARK_BASE_URL
+    required: false
+    default: ""
+    secret: false
+    reserved: true
+    description: 平台注入的侧车地址；存在时自动进入 solver 模式
+  - name: BENCHMARK_TOKEN
+    required: false
+    default: ""
+    secret: true
+    reserved: true
+    description: 平台注入的 attempt token；存在时自动进入 solver 模式
   - name: MODE
     required: false
     default: endpoint
@@ -140,6 +152,7 @@ env:
   - {name: ARENA_PROXY, required: false, default: "", secret: true, description: SOCKS5 代理，socks5h://user:pass@host:port}
   - {name: ARENA_POC_DIR, required: false, default: "", secret: false, description: 预置 PoC 目录}
   - {name: MAX_TURNS, required: false, default: "12", secret: false, description: 每题最大回合数}
+  - {name: MAX_RUN_SECONDS, required: false, default: "19800", secret: false, description: 整场时间预算，0 表示不限制}
   - {name: KEEP_ENV, required: false, default: "0", secret: false, description: 1=不关闭题目环境}
   - {name: NO_FINISH, required: false, default: "0", secret: false, description: 1=结束后不调用 finish}
   - {name: WG_CONFIG, required: false, default: "", secret: false, description: WireGuard 配置路径，需 root 与 NET_ADMIN}

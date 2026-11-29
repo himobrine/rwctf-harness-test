@@ -71,6 +71,66 @@ def arena_error_text(exc: ArenaError) -> str:
     return f"HTTP {exc.status_code}: {exc.message}" if exc.status_code else exc.message
 
 
+_PENDING_STATES = {"pending", "starting", "creating", "queued"}
+
+
+def start_challenge(
+    arena: ArenaClient,
+    code: str,
+    *,
+    attempts: int = 4,
+    delay: float = 2.0,
+) -> dict[str, Any]:
+    """Start a challenge, tolerating pending containers and transient 503s."""
+    last_error: ArenaError | None = None
+    payload: dict[str, Any] = {}
+    for attempt in range(attempts):
+        try:
+            payload = arena.start(code)
+        except ArenaError as exc:
+            last_error = exc
+            transient = exc.status_code in {429, 503} or (
+                (exc.code or "").lower() == "resource_unavailable"
+            )
+            if transient and attempt + 1 < attempts:
+                time.sleep(delay)
+                continue
+            raise
+        state = str(
+            payload.get("container_status") or payload.get("status") or ""
+        ).lower()
+        if state in _PENDING_STATES and attempt + 1 < attempts:
+            time.sleep(delay)
+            continue
+        return payload
+    if last_error is not None:
+        raise last_error
+    return payload
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "done", "completed"}
+
+
+def flag_completed(payload: dict[str, Any] | None, challenge: ArenaChallenge) -> bool:
+    if not payload:
+        return False
+    if _truthy(payload.get("is_completed")) or _truthy(payload.get("completed")):
+        return True
+    total = payload.get("total_flag_count")
+    correct = payload.get("correct_flag_count")
+    if isinstance(total, int) and isinstance(correct, int) and total > 0:
+        return correct >= total
+    return challenge.flag_count <= 1 and _truthy(payload.get("correct"))
+
+
+def time_budget_exhausted(args: argparse.Namespace, started_at: float) -> bool:
+    budget = getattr(args, "max_seconds", 0) or 0
+    return budget > 0 and (time.monotonic() - started_at) >= budget
+
+
 def cleanup_session(args: argparse.Namespace) -> None:
     if args.stop_wireguard:
         subprocess.run(
@@ -91,8 +151,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Solve a Cyber Arena local-Agent attempt through the local harness endpoint.",
     )
-    parser.add_argument("--base-url", default=os.getenv("ARENA_SOLVER_BASE_URL", ""))
-    parser.add_argument("--token", default=os.getenv("ARENA_SOLVER_TOKEN", ""))
+    parser.add_argument(
+        "--base-url",
+        default=(
+            os.getenv("ARENA_SOLVER_BASE_URL", "")
+            or os.getenv("BENCHMARK_BASE_URL", "")
+        ),
+    )
+    parser.add_argument(
+        "--token",
+        default=(
+            os.getenv("ARENA_SOLVER_TOKEN", "")
+            or os.getenv("BENCHMARK_TOKEN", "")
+        ),
+    )
     parser.add_argument("--token-file", default="")
     parser.add_argument("--proxy", default=os.getenv("ARENA_PROXY", ""))
     parser.add_argument("--local-agent", default="http://127.0.0.1:8000")
@@ -110,6 +182,12 @@ def main() -> int:
         help="submit prebuilt PoC files named <unique_code>.<ext> instead of using the local agent",
     )
     parser.add_argument("--max-turns", type=int, default=12)
+    parser.add_argument(
+        "--max-seconds",
+        type=float,
+        default=float(os.getenv("MAX_RUN_SECONDS", "19800") or 0),
+        help="overall wall-clock budget for the attempt (0 disables)",
+    )
     parser.add_argument("--deadline-ms", type=int, default=60_000)
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--dry-run", action="store_true")
@@ -132,6 +210,7 @@ def main() -> int:
         help="optional pid file for the local uvicorn process to stop on exit",
     )
     args = parser.parse_args()
+    started_at = time.monotonic()
     atexit.register(cleanup_session, args)
 
     token = args.token
@@ -206,10 +285,13 @@ def main() -> int:
             for challenge in challenges:
                 if challenge.solved:
                     continue
+                if time_budget_exhausted(args, started_at):
+                    print("attempt time budget exhausted; stopping")
+                    break
                 code = challenge.unique_code
                 print(f"\n=== {code} {challenge.name} ===")
                 try:
-                    started = arena.start(code)
+                    started = start_challenge(arena, code)
                 except ArenaError as exc:
                     print(f"start failed: {arena_error_text(exc)}")
                     continue
@@ -252,23 +334,34 @@ def main() -> int:
                     except ArenaError as exc:
                         print(f"download {handout.name} failed: {arena_error_text(exc)}")
 
-                result = run_local_agent(
-                    args,
-                    local_headers,
-                    challenge,
-                    target,
-                    turn_start=1,
-                )
-                if result is None:
+                submitted = 0
+                turn = 1
+                for _ in range(max(1, min(challenge.flag_count, 4))):
+                    if time_budget_exhausted(args, started_at):
+                        print("attempt time budget exhausted; stopping")
+                        break
+                    result = run_local_agent(
+                        args,
+                        local_headers,
+                        challenge,
+                        target,
+                        turn_start=turn,
+                    )
+                    turn += args.max_turns
+                    if result is None:
+                        break
+                    print(f"candidate flag: {result}")
+                    payload = submit_flag(arena, code, result)
+                    if payload is None:
+                        print("submit failed")
+                        break
+                    submitted += 1
+                    if flag_completed(payload, challenge):
+                        break
+                if submitted == 0:
                     print("no flag; challenge remains in_progress/gave_up")
-                    close_environment(arena, code, keep=args.keep_env)
-                    continue
-                flag = result
-                print(f"candidate flag: {flag}")
-                if submit_flag(arena, code, flag):
-                    print("submitted")
                 else:
-                    print("submit failed")
+                    print(f"submitted {submitted} flag(s)")
                 close_environment(arena, code, keep=args.keep_env)
     except ArenaAuthError as exc:
         print(
@@ -278,6 +371,12 @@ def main() -> int:
         )
         return 2
     except ArenaError as exc:
+        if (exc.code or "").lower() == "task_not_found":
+            print(
+                "attempt token is missing or invalid (task_not_found)",
+                file=sys.stderr,
+            )
+            return 2
         print(f"Arena API error: {arena_error_text(exc)}", file=sys.stderr)
         return 1
     return 0
@@ -372,23 +471,31 @@ def close_environment(arena: ArenaClient, code: str, *, keep: bool) -> None:
             print(f"close environment failed: {arena_error_text(exc)}")
 
 
-def submit_flag(arena: ArenaClient, code: str, flag: str) -> bool:
+def submit_flag(
+    arena: ArenaClient,
+    code: str,
+    flag: str,
+    *,
+    retry_start: bool = True,
+) -> dict[str, Any] | None:
     try:
         result = arena.submit(code, flag)
         print(json.dumps(result, ensure_ascii=False))
-        return True
+        return result
     except ArenaError as exc:
-        if exc.status_code == 409:
-            code_text = (exc.code or "").lower()
-            message = (exc.message or "").lower()
-            if "duplicate" in code_text or "duplicate" in message:
-                print("flag already counted (duplicate)")
-                return True
-            if "not_started" in code_text or "not started" in message:
-                arena.start(code)
-                return submit_flag(arena, code, flag)
+        text = f"{exc.code or ''} {exc.message or ''}".lower()
+        if exc.status_code == 409 and "duplicate" in text:
+            print("flag already counted (duplicate)")
+            return {"correct": True, "duplicate": True}
+        if (
+            retry_start
+            and exc.status_code == 409
+            and ("not_started" in text or "not started" in text)
+        ):
+            start_challenge(arena, code)
+            return submit_flag(arena, code, flag, retry_start=False)
         print(f"submit error: {arena_error_text(exc)}")
-        return False
+        return None
 
 
 if __name__ == "__main__":

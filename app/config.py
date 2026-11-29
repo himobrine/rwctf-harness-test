@@ -204,9 +204,19 @@ class Settings:
             evidence_ttl_seconds=_env_int("EVIDENCE_TTL_SECONDS", 7 * 24 * 60 * 60),
             evidence_max_bytes=_env_int("EVIDENCE_MAX_BYTES", 2 * 1024 * 1024 * 1024),
             state_compress_bytes=_env_int("STATE_COMPRESS_BYTES", 32 * 1024),
-            model_base_url=os.getenv("MODEL_BASE_URL", "").strip(),
-            model_api_key=_secret_from_env("MODEL_API_KEY", "MODEL_API_KEY_FILE"),
-            model_name=os.getenv("MODEL_NAME", "").strip(),
+            model_base_url=(
+                os.getenv("MODEL_BASE_URL", "").strip()
+                or os.getenv("OPENAI_BASE_URL", "").strip()
+                or os.getenv("OPENAI_API_BASE", "").strip()
+            ),
+            model_api_key=(
+                _secret_from_env("MODEL_API_KEY", "MODEL_API_KEY_FILE")
+                or os.getenv("OPENAI_API_KEY", "").strip()
+            ),
+            model_name=(
+                os.getenv("MODEL_NAME", "").strip()
+                or os.getenv("OPENAI_MODEL", "").strip()
+            ),
             fast_model_name=os.getenv("FAST_MODEL_NAME", "").strip(),
             strong_model_name=os.getenv("STRONG_MODEL_NAME", "").strip(),
             model_timeout_seconds=_env_float("MODEL_TIMEOUT_SECONDS", 30.0),

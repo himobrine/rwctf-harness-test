@@ -80,17 +80,27 @@ check             自检工具链
 | `TOOL_FILE_SIZE_MB` | `64` | 单个工具可写文件上限 |
 | `TOOL_NOFILE` | `256` | 文件描述符上限 |
 
-## 5. solver 模式专用
+## 5. hosted / solver 模式
+
+平台托管运行时只要注入下面两个变量，镜像会**自动进入 solver 模式**，不需要设置 `MODE`：
 
 | 变量 | 必填 | 说明 |
 |---|---|---|
-| `MODE` | 是 | 设为 `solver` |
-| `ARENA_SOLVER_BASE_URL` | 是 | Arena API 地址 |
-| `ARENA_SOLVER_TOKEN` | 是（二选一） | Arena Token |
-| `ARENA_TOKEN_FILE` | 是（二选一） | 存有 Arena Token 的文件路径 |
+| `BENCHMARK_BASE_URL` | 平台注入 | 侧车地址，如 `http://model-proxy-<workload>.<ns>.svc:8090` |
+| `BENCHMARK_TOKEN` | 平台注入 | attempt token，随每个请求发送 |
+
+`solver` 模式下（任选其一即可触发）：
+
+| 变量 | 必填 | 说明 |
+|---|---|---|
+| `MODE` | 否 | 设为 `solver` 可显式覆盖自动检测 |
+| `ARENA_SOLVER_BASE_URL` | 是（别名） | 等价于 `BENCHMARK_BASE_URL` |
+| `ARENA_SOLVER_TOKEN` | 是（别名） | 等价于 `BENCHMARK_TOKEN` |
+| `ARENA_TOKEN_FILE` | 否 | 存有 token 的文件路径 |
 | `ARENA_PROXY` | 否 | `socks5h://user:pass@host:port`，用于访问受限网络 |
 | `ARENA_POC_DIR` | 否 | 预置 PoC 目录，如 `/app/data/pocs` |
 | `MAX_TURNS` | 否 | 每题最大回合数，默认 `12` |
+| `MAX_RUN_SECONDS` | 否 | 整场时间预算，默认 `19800`（5.5 小时），`0` 关闭 |
 | `KEEP_ENV` | 否 | `1` = 不关闭题目环境 |
 | `NO_FINISH` | 否 | `1` = 结束后不调用 finish |
 | `WG_CONFIG` | 否 | WireGuard 配置文件路径；仅容器以 root 运行且具备 `NET_ADMIN` 时生效 |

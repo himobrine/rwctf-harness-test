@@ -323,6 +323,23 @@ docker run --rm -p 8000:8000 \
   ghcr.io/<owner>/rwctf-harness:latest endpoint
 ```
 
+### Hosted harness (platform-managed attempt)
+
+When the platform starts the image and injects `BENCHMARK_BASE_URL` and
+`BENCHMARK_TOKEN`, the container enters solver mode automatically — no `MODE`
+needed:
+
+```bash
+docker run --rm \
+  -e BENCHMARK_BASE_URL='http://model-proxy-<workload>.<ns>.svc:8090' \
+  -e BENCHMARK_TOKEN='<attempt token>' \
+  ghcr.io/<owner>/rwctf-harness:latest
+```
+
+It lists `/openapi/v1/challenges`, starts every challenge, downloads handouts,
+runs the local agent, submits flags, closes environments and finishes the
+attempt. `MAX_RUN_SECONDS` caps the wall clock (default 5.5 hours).
+
 ### Solver mode
 
 ```bash
