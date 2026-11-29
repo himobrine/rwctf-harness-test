@@ -1,0 +1,18 @@
+services:
+  agent:
+    build: .
+    image: ${AGENT_IMAGE:-rwctf-harness:local}
+    init: true
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /app/data
+      TOOLS_CONFIG: /app/tools.full.yaml
+      SANDBOX_BACKEND: ${SANDBOX_BACKEND:-local}
+      HOME: /app/data/home
+      XDG_CACHE_HOME: /app/data/cache
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

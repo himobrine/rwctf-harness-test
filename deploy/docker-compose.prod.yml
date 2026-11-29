@@ -1,0 +1,57 @@
+services:
+  agent:
+    image: ${AGENT_IMAGE:-rwctf-harness:latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    env_file:
+      - ../.env.production
+    expose:
+      - "8000"
+    init: true
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 4g
+    cpus: 2.0
+    tmpfs:
+      - /tmp:size=512m
+    environment:
+      TOOLS_CONFIG: /app/tools.full.yaml
+      SANDBOX_BACKEND: ${SANDBOX_BACKEND:-local}
+      HOME: /app/data/home
+      XDG_CACHE_HOME: /app/data/cache
+    volumes:
+      - ../data:/app/data
+      - ../tools.full.yaml:/app/tools.full.yaml:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "/app/docker/healthcheck.py"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  caddy:
+    image: caddy:2
+    depends_on:
+      - agent
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env.production}
+      AGENT_UPSTREAM: agent:8000
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

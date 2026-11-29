@@ -1,0 +1,135 @@
+version: 1
+default_policy: deny
+
+tools:
+  file:
+    description: Identify a file type inside the challenge workspace.
+    enabled: true
+    timeout_ms: 5000
+    cache: true
+    network: false
+    max_output_bytes: 1048576
+    max_input_bytes: 67108864
+    args_schema:
+      path:
+        type: string
+        required: true
+        max_length: 512
+
+  strings:
+    description: Extract printable strings from a file inside the challenge workspace.
+    enabled: true
+    timeout_ms: 10000
+    cache: true
+    network: false
+    max_output_bytes: 1048576
+    max_input_bytes: 67108864
+    args_schema:
+      path:
+        type: string
+        required: true
+        max_length: 512
+      min_len:
+        type: integer
+        required: false
+        default: 4
+        min: 1
+        max: 64
+
+  read_file:
+    description: Read a bounded slice of a text/binary file inside the challenge workspace.
+    enabled: true
+    timeout_ms: 5000
+    cache: true
+    network: false
+    max_output_bytes: 262144
+    max_input_bytes: 67108864
+    args_schema:
+      path:
+        type: string
+        required: true
+        max_length: 512
+      offset:
+        type: integer
+        required: false
+        default: 0
+        min: 0
+      limit:
+        type: integer
+        required: false
+        default: 65536
+        min: 1
+        max: 262144
+
+  read_evidence:
+    description: Read a bounded slice of a previously captured raw evidence file.
+    enabled: true
+    builtin: true
+    timeout_ms: 1000
+    cache: false
+    network: false
+    max_output_bytes: 262144
+    args_schema:
+      ref:
+        type: string
+        required: true
+        max_length: 512
+      offset:
+        type: integer
+        required: false
+        default: 0
+        min: 0
+      limit:
+        type: integer
+        required: false
+        default: 65536
+        min: 1
+        max: 262144
+
+  python:
+    description: Run an isolated Python snippet in the challenge workspace.
+    enabled: true
+    timeout_ms: 60000
+    cache: false
+    network: false
+    max_output_bytes: 1048576
+    args_schema:
+      code:
+        type: string
+        required: true
+        max_length: 20000
+
+  curl:
+    description: Fetch a URL from the challenge target.
+    enabled: true
+    timeout_ms: 30000
+    cache: false
+    network: true
+    egress:
+      - challenge_target
+    max_output_bytes: 1048576
+    args_schema:
+      url:
+        type: string
+        required: true
+        max_length: 2048
+
+  nmap:
+    description: Scan the challenge target.
+    enabled: true
+    timeout_ms: 120000
+    cache: false
+    network: true
+    egress:
+      - challenge_target
+    max_output_bytes: 1048576
+    args_schema:
+      target:
+        type: string
+        required: true
+        max_length: 256
+      ports:
+        type: string
+        required: false
+        default: "1-1000"
+        max_length: 128

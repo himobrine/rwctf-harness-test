@@ -1,0 +1,28 @@
+# Caddy automatically obtains and renews TLS certificates.
+# Set DOMAIN and run: caddy run --config deploy/Caddyfile
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	request_body {
+		max_size 1MB
+	}
+
+	route {
+		@metrics path /metrics
+		handle @metrics {
+			# Keep metrics private; restrict at the network/firewall layer
+			# or replace with an authenticated route.
+			respond 404
+		}
+
+		reverse_proxy {$AGENT_UPSTREAM:127.0.0.1:8000} {
+			transport http {
+				read_timeout 120s
+				write_timeout 120s
+				dial_timeout 5s
+			}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+}

@@ -1,0 +1,17 @@
+-r requirements.txt
+
+# CTF / exploitation
+pwntools>=4.12
+pycryptodome>=3.20
+z3-solver>=4.13
+sympy>=1.12
+gmpy2>=2.1
+capstone>=5.0
+keystone-engine>=0.9
+unicorn>=2.0
+ROPgadget>=7.5
+requests>=2.31
+httpx[socks]>=0.27
+beautifulsoup4>=4.12
+lxml>=5.0
+scapy>=2.5
