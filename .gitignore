@@ -12,3 +12,4 @@ venv/
 *.sqlite-wal
 *.sqlite-shm
 .DS_Store
+/dist/

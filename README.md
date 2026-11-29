@@ -290,6 +290,21 @@ Image properties:
 Measured `amd64` build (`sha-9a5e0ba`): 616 MiB compressed, 1.83 GiB on disk,
 2,025,445,888 bytes via `docker save` — about two thirds of the limit.
 
+### Offline image package
+
+Platforms that cannot pull from GHCR can take a `docker save` archive instead:
+
+```bash
+docker pull ghcr.io/<owner>/rwctf-harness:latest
+docker save ghcr.io/<owner>/rwctf-harness:latest | gzip -6 > rwctf-harness.tar.gz
+
+# on the target host
+docker load -i rwctf-harness.tar.gz
+```
+
+Ready-to-upload archives (`.tar` and `.tar.gz`, both under 3 GB) are written to
+the git-ignored `dist/` directory together with `SHA256SUMS`.
+
 Ghidra/angr are intentionally omitted to stay below the 3 GB limit.
 
 Environment variables required when the image is launched by a platform are

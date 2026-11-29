@@ -25,6 +25,14 @@ Then set:
 export AGENT_IMAGE=ghcr.io/<github-owner>/rwctf-harness:latest
 ```
 
+For air-gapped platforms, upload the `docker save` archive instead and load it
+on the host:
+
+```bash
+docker load -i rwctf-harness-<sha>.tar.gz
+export AGENT_IMAGE=rwctf-harness:latest
+```
+
 The data volume must be writable by UID/GID `10001`:
 
 ```bash
