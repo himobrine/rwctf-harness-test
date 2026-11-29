@@ -7,6 +7,14 @@ on:
       - main
     tags:
       - "v*"
+    paths:
+      - "Dockerfile"
+      - "requirements*.txt"
+      - "app/**"
+      - "scripts/**"
+      - "docker/**"
+      - "tools*.yaml"
+      - ".dockerignore"
 
 permissions:
   contents: write
@@ -42,10 +50,17 @@ jobs:
       - name: Enforce 3 GB image limit
         run: |
           set -euo pipefail
-          size="$(docker image inspect --format '{{.Size}}' rwctf-harness:ci)"
-          echo "image size: ${size} bytes"
-          if [ "${size}" -gt 3000000000 ]; then
-            echo "image exceeds 3,000,000,000 bytes" >&2
+          inspect_size="$(docker image inspect --format '{{.Size}}' rwctf-harness:ci)"
+          # docker save is the uncompressed upper bound the platform may measure.
+          uncompressed="$(docker save rwctf-harness:ci | wc -c)"
+          echo "inspect size: ${inspect_size} bytes"
+          echo "uncompressed (docker save): ${uncompressed} bytes"
+          {
+            echo "IMAGE_INSPECT_SIZE=${inspect_size}"
+            echo "IMAGE_UNCOMPRESSED=${uncompressed}"
+          } >> "$GITHUB_ENV"
+          if [ "${uncompressed}" -gt 3000000000 ]; then
+            echo "image exceeds 3,000,000,000 uncompressed bytes" >&2
             docker history --no-trunc rwctf-harness:ci || true
             exit 1
           fi
@@ -70,7 +85,7 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository_owner }}/rwctf-harness
         run: |
           set -euo pipefail
-          size="$(docker image inspect --format '{{.Size}}' rwctf-harness:ci)"
+          size="${IMAGE_UNCOMPRESSED}"
           image_id="$(docker image inspect --format '{{.Id}}' rwctf-harness:ci)"
           short_sha="${GITHUB_SHA::12}"
           rm -rf /tmp/meta && mkdir -p /tmp/meta && cd /tmp/meta
@@ -83,6 +98,8 @@ jobs:
           sha=${GITHUB_SHA}
           size_bytes=${size}
           size_mib=$((size / 1024 / 1024))
+          size_inspect_bytes=${IMAGE_INSPECT_SIZE}
+          size_method=docker-save-uncompressed
           image_id=${image_id}
           built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           EOF
