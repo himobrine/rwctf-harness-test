@@ -11,7 +11,9 @@ The full-tools image is built by GitHub Actions and pushed to GHCR:
 ghcr.io/<github-owner>/rwctf-harness:latest
 ```
 
-CI enforces a hard limit of **3,000,000,000 bytes**. Pull it directly:
+CI enforces a hard limit of **3,000,000,000 uncompressed bytes**
+(`docker save`), which is stricter than the compressed registry size.
+Pull it directly:
 
 ```bash
 docker pull ghcr.io/<github-owner>/rwctf-harness:latest

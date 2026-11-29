@@ -70,6 +70,18 @@ implementation treats the items below as **assumptions** isolated in
 | G6 | What fields does `POST /api/enter` require and return? | `scripts/register_endpoint.py` | |
 | G7 | Does `POST /api/fighters/endpoint` support updating an existing endpoint? | URL change/rollback | |
 
+## H. Image and runtime
+
+| # | Question | Why it matters | Answer |
+|---|---|---|---|
+| H1 | Is the deliverable an image, an HTTPS endpoint, or both? | Packaging and registration | |
+| H2 | Which registry and pull secret should be used? | GHCR auth/visibility | |
+| H3 | Which architecture is required (`amd64`, `arm64`)? | Build platform | |
+| H4 | How is the size limit measured (compressed/uncompressed, bytes or GB)? | 3 GB gate in CI | |
+| H5 | Is `/app/data` mounted as a writable volume? | Non-root UID 10001, persistence | |
+| H6 | Is the challenge network direct, SOCKS5, or WireGuard? Are `NET_ADMIN`/`/dev/net/tun` available? | Solver connectivity | |
+| H7 | Is general internet access allowed during a match? | Tool installs, writeups, model APIs | |
+
 ## Sign-off
 
 | Item | Owner | Date | Notes |

@@ -1,0 +1,147 @@
+# 夺旗猫镜像环境变量声明（机器可读）
+# required: true 的条目在引用镜像时要求填写。
+image: ghcr.io/himobrine/rwctf-harness
+tag: latest
+default_mode: endpoint
+notes: |
+  MODE=endpoint 常驻 HTTP 端点；MODE=solver 运行 Arena 解题循环。
+  AUTH_MODE 的代码默认值为 none，生产环境请显式设为 bearer 或 hmac。
+
+env:
+  # ---- 必填（endpoint） ----
+  - name: AUTH_MODE
+    required: true
+    default: none
+    secret: false
+    modes: [endpoint, solver]
+    description: 鉴权方式 none|bearer|hmac，生产请填 bearer
+
+  - name: PLATFORM_SHARED_SECRET
+    required: true
+    default: ""
+    secret: true
+    modes: [endpoint, solver]
+    required_when: "AUTH_MODE=bearer 或 hmac"
+    description: 平台与端点共享密钥，AUTH_MODE=none 时不用
+
+  - name: MODEL_BASE_URL
+    required: true
+    default: ""
+    secret: false
+    modes: [endpoint, solver]
+    description: OpenAI 兼容模型 API 地址
+
+  - name: MODEL_API_KEY
+    required: true
+    default: ""
+    secret: true
+    modes: [endpoint, solver]
+    description: 模型 API Key
+
+  - name: MODEL_NAME
+    required: true
+    default: ""
+    secret: false
+    modes: [endpoint, solver]
+    description: 默认模型 ID，留空则退化为确定性规划器
+
+  # ---- 建议 ----
+  - name: METRICS_TOKEN
+    required: false
+    default: ""
+    secret: true
+    modes: [endpoint]
+    description: /metrics 的 Bearer Token，为空时指标公开
+
+  - name: TRUST_PROXY_HEADERS
+    required: false
+    default: "false"
+    secret: false
+    modes: [endpoint]
+    description: 反向代理后设为 true 以获取真实客户端 IP
+
+  - name: DATA_DIR
+    required: false
+    default: /app/data
+    secret: false
+    modes: [endpoint, solver]
+    description: 数据目录，需对 UID 10001 可写
+
+  - name: TOOLS_CONFIG
+    required: false
+    default: /app/tools.full.yaml
+    secret: false
+    modes: [endpoint, solver]
+    description: 工具白名单配置路径
+
+  # ---- 模型路由与预算 ----
+  - {name: FAST_MODEL_NAME, required: false, default: "", secret: false, description: 低预算步骤使用的快模型}
+  - {name: STRONG_MODEL_NAME, required: false, default: "", secret: false, description: 多步之后使用的强模型}
+  - {name: MODEL_TIMEOUT_SECONDS, required: false, default: "30", secret: false, description: 单次模型请求超时}
+  - {name: ROUTING_ENABLED, required: false, default: "true", secret: false, description: 是否启用快/强模型路由}
+  - {name: FAST_MODEL_REMAINING_MS, required: false, default: "5000", secret: false, description: 剩余预算低于该值用快模型}
+  - {name: STRONG_MODEL_AFTER_STEPS, required: false, default: "5", secret: false, description: 超过该步数升级到强模型}
+  - {name: MODEL_INPUT_COST_PER_MILLION, required: false, default: "0", secret: false, description: 输入成本单价，美元/百万 token}
+  - {name: MODEL_OUTPUT_COST_PER_MILLION, required: false, default: "0", secret: false, description: 输出成本单价，美元/百万 token}
+  - {name: MATCH_BUDGET_MS, required: false, default: "18000000", secret: false, description: 单场总预算，默认 5 小时}
+  - {name: MATCH_RESERVE_MS, required: false, default: "900000", secret: false, description: 为最终提交预留的时间}
+  - {name: MAX_STEPS_PER_TURN, required: false, default: "5", secret: false, description: 单次 turn 最大步数}
+  - {name: MAX_STEPS_PER_CHALLENGE, required: false, default: "30", secret: false, description: 单题步数上限}
+  - {name: NO_PROGRESS_LIMIT, required: false, default: "3", secret: false, description: 连续无进展放弃阈值}
+  - {name: MIN_STEP_MS, required: false, default: "500", secret: false, description: 单步最小耗时}
+  - {name: IDEMPOTENCY_TTL_SECONDS, required: false, default: "86400", secret: false, description: 幂等键保留时间}
+
+  # ---- 接口防护与留存 ----
+  - {name: PORT, required: false, default: "8000", secret: false, description: 监听端口}
+  - {name: MAX_BODY_BYTES, required: false, default: "1048576", secret: false, description: 请求体上限}
+  - {name: RATE_LIMIT_PER_MINUTE, required: false, default: "120", secret: false, description: 每 IP 每分钟请求上限}
+  - {name: RATE_LIMIT_BURST, required: false, default: "30", secret: false, description: 突发请求配额}
+  - {name: HMAC_WINDOW_SECONDS, required: false, default: "300", secret: false, description: hmac 鉴权时间窗}
+  - {name: LOG_LEVEL, required: false, default: INFO, secret: false, description: 日志级别}
+  - {name: LOG_MAX_BYTES, required: false, default: "10485760", secret: false, description: 单日志文件上限}
+  - {name: LOG_BACKUP_COUNT, required: false, default: "5", secret: false, description: 日志轮转份数}
+  - {name: EVIDENCE_TTL_SECONDS, required: false, default: "604800", secret: false, description: 证据保留秒数}
+  - {name: EVIDENCE_MAX_BYTES, required: false, default: "2147483648", secret: false, description: 证据目录上限}
+  - {name: STATE_COMPRESS_BYTES, required: false, default: "32768", secret: false, description: 状态压缩阈值}
+  - {name: ATTACHMENT_DOWNLOAD_ENABLED, required: false, default: "false", secret: false, description: 是否允许远程下载附件}
+  - {name: ATTACHMENT_ALLOWED_HOSTS, required: false, default: "", secret: false, description: 附件主机白名单，逗号分隔}
+  - {name: ATTACHMENT_MAX_BYTES, required: false, default: "67108864", secret: false, description: 单个附件上限}
+  - {name: ATTACHMENT_TIMEOUT_SECONDS, required: false, default: "15", secret: false, description: 附件下载超时}
+  - {name: SANDBOX_BACKEND, required: false, default: local, secret: false, description: local 或 bwrap}
+  - {name: TOOL_MEMORY_LIMIT_MB, required: false, default: "512", secret: false, description: 工具内存上限}
+  - {name: TOOL_CPU_SECONDS, required: false, default: "60", secret: false, description: 工具 CPU 时间上限}
+  - {name: TOOL_FILE_SIZE_MB, required: false, default: "64", secret: false, description: 工具写文件上限}
+  - {name: TOOL_NOFILE, required: false, default: "256", secret: false, description: 文件描述符上限}
+
+  # ---- solver 模式 ----
+  - name: MODE
+    required: false
+    default: endpoint
+    secret: false
+    description: endpoint|solver|shell|check
+  - name: ARENA_SOLVER_BASE_URL
+    required: false
+    default: ""
+    secret: false
+    required_when: "MODE=solver"
+    description: Arena API 地址
+  - name: ARENA_SOLVER_TOKEN
+    required: false
+    default: ""
+    secret: true
+    required_when: "MODE=solver（与 ARENA_TOKEN_FILE 二选一）"
+    description: Arena Token
+  - name: ARENA_TOKEN_FILE
+    required: false
+    default: ""
+    secret: false
+    required_when: "MODE=solver（与 ARENA_SOLVER_TOKEN 二选一）"
+    description: 存放 Arena Token 的文件路径
+  - {name: ARENA_PROXY, required: false, default: "", secret: true, description: SOCKS5 代理，socks5h://user:pass@host:port}
+  - {name: ARENA_POC_DIR, required: false, default: "", secret: false, description: 预置 PoC 目录}
+  - {name: MAX_TURNS, required: false, default: "12", secret: false, description: 每题最大回合数}
+  - {name: KEEP_ENV, required: false, default: "0", secret: false, description: 1=不关闭题目环境}
+  - {name: NO_FINISH, required: false, default: "0", secret: false, description: 1=结束后不调用 finish}
+  - {name: WG_CONFIG, required: false, default: "", secret: false, description: WireGuard 配置路径，需 root 与 NET_ADMIN}
+  - {name: WG_INTERFACE, required: false, default: arena, secret: false, description: WireGuard 接口名}
+  - {name: LOCAL_AGENT_TOKEN, required: false, default: "", secret: true, description: 本地端点 Token，默认沿用 PLATFORM_SHARED_SECRET}

@@ -284,9 +284,16 @@ Image properties:
   binwalk, foremost, exiftool, steghide, seccomp-tools, one_gadget, zsteg,
   node/npm, ruby;
 - `tools.full.yaml` enables `python`, `curl`, and `nmap` with target checks;
-- image size is checked by CI and must be **< 3,000,000,000 bytes**.
+- image size is checked by CI and must be **< 3,000,000,000 bytes**; the gate
+  measures the uncompressed size (`docker save`), not the compressed registry size.
+
+Measured `amd64` build (`sha-9a5e0ba`): 616 MiB compressed, 1.83 GiB on disk,
+2,025,445,888 bytes via `docker save` — about two thirds of the limit.
 
 Ghidra/angr are intentionally omitted to stay below the 3 GB limit.
+
+Environment variables required when the image is launched by a platform are
+declared in `deploy/IMAGE_ENV.md` (machine-readable: `deploy/image-env.yaml`).
 
 The GHCR package is private by default: make it public in the package
 settings, or supply the platform a pull token with `read:packages`.

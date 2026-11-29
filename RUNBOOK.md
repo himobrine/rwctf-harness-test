@@ -66,7 +66,8 @@ docker run --rm --env-file .env \
   ghcr.io/<owner>/rwctf-harness:latest
 ```
 
-CI enforces `< 3,000,000,000` bytes. The data volume must be writable by
+CI enforces `< 3,000,000,000` uncompressed bytes (`docker save`). The data
+volume must be writable by
 UID/GID `10001`:
 
 ```bash
