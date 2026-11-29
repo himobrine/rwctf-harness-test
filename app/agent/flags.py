@@ -13,7 +13,7 @@ _PLACEHOLDER_INNER = re.compile(
     r"|\[[^\]]*\]"     # [flag]
     r"|\{[^{}]*\}"     # {flag}
     r"|x{4,}"          # xxxx
-    r"|example|changeme|your[_ -]?flag|placeholder|redacted"
+    r"|example|changeme|your[_ -]?flag|placeholder|redacted|test|demo|sample"
     r")",
     re.IGNORECASE,
 )

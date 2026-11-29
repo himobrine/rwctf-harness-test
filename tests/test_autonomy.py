@@ -66,3 +66,11 @@ def test_flag_format_placeholder_is_ignored() -> None:
         controller._flag_from_observation(real, state)
         == "rwctf{corrupted_gi_works}"
     )
+
+
+def test_handout_placeholder_flags_are_ignored() -> None:
+    controller = AutonomousController()
+    state = AgentState(match_id="m1", challenge_id="c1")
+    for value in ("rwctf{test}", "rwctf{demo}", "flag{sample}"):
+        observation = {"summary": f"handout flag.txt: {value}", "key_findings": [value]}
+        assert controller._flag_from_observation(observation, state) is None
