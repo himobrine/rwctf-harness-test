@@ -287,8 +287,8 @@ Image properties:
 - image size is checked by CI and must be **< 3,000,000,000 bytes**; the gate
   measures the uncompressed size (`docker save`), not the compressed registry size.
 
-Measured `amd64` build (`sha-9a5e0ba`): 616 MiB compressed, 1.83 GiB on disk,
-2,025,445,888 bytes via `docker save` — about two thirds of the limit.
+Measured `amd64` build (`sha-f6708b3`): 606 MiB compressed, 1.97 GiB on disk,
+2,025,456,128 bytes via `docker save` — about two thirds of the limit.
 
 ### Offline image package
 
