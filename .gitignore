@@ -5,9 +5,9 @@ __pycache__/
 venv/
 .env
 .env.production
-data/
-arena/
-bench-data/
+/data/
+/arena/
+/bench-data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
