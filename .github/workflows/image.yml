@@ -9,7 +9,7 @@ on:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -62,3 +62,30 @@ jobs:
           docker push "${image}:latest"
           docker push "${image}:sha-${short_sha}"
           echo "pushed ${image}:latest and ${image}:sha-${short_sha}"
+
+      - name: Record image metadata
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/rwctf-harness
+        run: |
+          set -euo pipefail
+          size="$(docker image inspect --format '{{.Size}}' rwctf-harness:ci)"
+          image_id="$(docker image inspect --format '{{.Id}}' rwctf-harness:ci)"
+          short_sha="${GITHUB_SHA::12}"
+          rm -rf /tmp/meta && mkdir -p /tmp/meta && cd /tmp/meta
+          git init -q
+          git config user.name "image-bot"
+          git config user.email "image-bot@users.noreply.github.com"
+          cat > image.txt <<EOF
+          image=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
+          tags=latest,sha-${short_sha}
+          sha=${GITHUB_SHA}
+          size_bytes=${size}
+          size_mib=$((size / 1024 / 1024))
+          image_id=${image_id}
+          built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          EOF
+          git add image.txt
+          git commit -q -m "image metadata for ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" HEAD:refs/heads/image-meta
