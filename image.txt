@@ -1,0 +1,9 @@
+image=ghcr.io/himobrine/rwctf-harness
+tags=latest,sha-3f8a61cb7849
+sha=3f8a61cb7849127f4448f75fd0b4b4ab68b7c004
+size_bytes=646302208
+size_mib=616
+size_inspect_bytes=646282742
+size_method=docker-save-uncompressed
+image_id=sha256:5a2d039a91d6836be286ac4329c4ac9f324feb4354f027bcd5b0ead4e0b73470
+built_at=2026-11-30T05:52:46Z
