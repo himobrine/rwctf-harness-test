@@ -372,6 +372,14 @@ class AutonomousController:
                     f"deep static inspection of {path}",
                 )
             )
+            if "text" in lowered and suffix not in _TEXT_EXTENSIONS:
+                steps.append(
+                    {
+                        "goal": f"read text content of {path}",
+                        "tool": "read_file",
+                        "args": {"path": path, "limit": 65536},
+                    }
+                )
             if suffix in _SOURCE_EXTENSIONS or "text" in lowered:
                 steps.append(
                     _python_step(

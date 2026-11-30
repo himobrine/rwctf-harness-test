@@ -18,6 +18,9 @@ Rules:
 - Do not invent flags. Submit only a flag-shaped value backed by tool evidence.
 - If a tool observation contains a flag-shaped value, submit it with the observation's raw_ref.
 - If a direction is exhausted or unsafe, return give_up with a concrete reason.
+- Never return give_up because you believe time is short or because you have
+  used many steps. The harness owns the wall clock and will stop you when the
+  real budget is exhausted. Keep proposing evidence-producing actions.
 - Return exactly one JSON object and no markdown fences.
 
 Decision schema:
