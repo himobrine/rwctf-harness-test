@@ -100,8 +100,11 @@ def _python_step(code: str, goal: str) -> dict[str, Any]:
 
 def _inspect_script(path: str, type_hint: str) -> str:
     """One python step that gathers the cheap static facts for a file."""
-    is_elf = "elf" in type_hint.lower() or path.lower().endswith(
-        (".elf", ".so", ".out", ".bin")
+    lowered = type_hint.lower()
+    is_elf = (
+        "elf" in lowered
+        or path.lower().endswith((".elf", ".so", ".out", ".bin"))
+        or (not type_hint and "text" not in lowered)
     )
     commands = [
         ["file", "-b", path],
@@ -264,27 +267,30 @@ class AutonomousController:
             return 0
 
         state.compact_plan()
-        candidates = self._candidate_steps(
-            state,
-            workspace_files,
-            target,
-            category,
-        )
         existing = {
             action_signature(step.get("tool"), step.get("args"))
             for step in state.plan
         }
         attempted = set(state.action_counts)
-        new_steps: list[dict[str, Any]] = []
-        for step in candidates:
-            signature = action_signature(step.get("tool"), step.get("args"))
-            if signature in existing or signature in attempted:
-                continue
-            existing.add(signature)
-            step["id"] = _step_id(str(step.get("tool") or "step"), signature)
-            new_steps.append(step)
-            if len(new_steps) >= self.max_steps_per_wave:
-                break
+
+        def take(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            chosen: list[dict[str, Any]] = []
+            for step in candidates:
+                signature = action_signature(step.get("tool"), step.get("args"))
+                if signature in existing or signature in attempted:
+                    continue
+                existing.add(signature)
+                step["id"] = _step_id(str(step.get("tool") or "step"), signature)
+                chosen.append(step)
+                if len(chosen) >= self.max_steps_per_wave:
+                    break
+            return chosen
+
+        # First do one cheap pass over every file.  Only after that wave is
+        # consumed do we spend time on binaries, archives and target probes.
+        new_steps = take(self._recon_steps(workspace_files, target))
+        if not new_steps:
+            new_steps = take(self._deep_steps(state, workspace_files, category))
 
         if not new_steps:
             state.current_goal = (
@@ -314,23 +320,14 @@ class AutonomousController:
         )
         return len(new_steps)
 
-    def _candidate_steps(
+    def _recon_steps(
         self,
-        state: AgentState,
         workspace_files: list[str],
         target: dict[str, Any] | None,
-        category: str,
     ) -> list[dict[str, Any]]:
         files = [path for path in workspace_files if path][: self.max_files]
         steps: list[dict[str, Any]] = []
-
-        # Wave 1: one cheap recon pass over every file before spending time
-        # on deep inspection of the first one.  This preserves the original
-        # cross-file behaviour and finds obvious flags quickly.
         for path in files:
-            suffix = Path(path).suffix.lower()
-            type_hint = state.file_types.get(path, "")
-            lowered = type_hint.lower()
             steps.append(
                 {
                     "goal": f"identify file type for {path}",
@@ -338,7 +335,8 @@ class AutonomousController:
                     "args": {"path": path},
                 }
             )
-            if suffix in _TEXT_EXTENSIONS or "text" in lowered:
+            suffix = Path(path).suffix.lower()
+            if suffix in _TEXT_EXTENSIONS:
                 steps.append(
                     {
                         "goal": f"read text content of {path}",
@@ -353,9 +351,17 @@ class AutonomousController:
                     "args": {"path": path, "min_len": 4},
                 }
             )
+        steps.extend(self._target_steps(target))
+        return steps
 
-        # Wave 2: deeper per-file analysis.  Tools that are unavailable in a
-        # given policy simply fail and the loop moves on.
+    def _deep_steps(
+        self,
+        state: AgentState,
+        workspace_files: list[str],
+        category: str,
+    ) -> list[dict[str, Any]]:
+        files = [path for path in workspace_files if path][: self.max_files]
+        steps: list[dict[str, Any]] = []
         for path in files:
             suffix = Path(path).suffix.lower()
             type_hint = state.file_types.get(path, "")
@@ -399,13 +405,8 @@ class AutonomousController:
                     )
                 )
 
-        steps.extend(self._target_steps(target))
-
         lowered_category = category.lower()
         if any(token in lowered_category for token in ("pwn", "rev", "reverse")):
-            # The file-level deep inspection above already covers checksec,
-            # readelf, objdump and nm; add a second pass with different flags
-            # so a failed first pass does not end the challenge.
             for path in files[:4]:
                 steps.append(
                     {
@@ -425,7 +426,6 @@ class AutonomousController:
                         },
                     }
                 )
-
         return steps
 
     @staticmethod

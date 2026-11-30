@@ -215,7 +215,9 @@ def test_autonomy_replans_instead_of_giving_up() -> None:
 
     decision = controller.next_decision(state, [])
 
-    # An exhausted rule-based plan must never become a terminal give_up.
+    # An exhausted recon wave must trigger the next wave, never give_up.
     assert decision.action != "give_up"
-    assert decision.action == "continue"
-    assert "plan exhausted" in decision.reason
+    assert decision.action == "tool_call"
+    assert any(
+        step["status"] in {"pending", "active"} for step in state.plan
+    )
