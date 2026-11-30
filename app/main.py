@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import time
 import uuid
 from typing import Any
@@ -143,6 +144,28 @@ def create_app(
         logger=model_logger,
         metrics=metrics,
     )
+    # Names only: never log token values.  This makes the next hosted attempt
+    # self-diagnosing when the platform's variable names differ.
+    env_keys = sorted(
+        key
+        for key in os.environ
+        if key.startswith(("BENCHMARK_", "MODEL_", "OPENAI_"))
+    )
+    model_info = model_router.describe()
+    log_event(
+        model_logger,
+        "model_config",
+        env_keys=env_keys,
+        **model_info,
+    )
+    if not model_info.get("configured"):
+        log_event(
+            model_logger,
+            "model_config_missing",
+            level="warning",
+            message="no model configured; using deterministic planner",
+            env_keys=env_keys,
+        )
     loop = AgentLoop(
         settings=settings,
         memory=memory,

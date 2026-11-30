@@ -19,9 +19,9 @@ check             自检工具链
 |---|---|---|---|
 | `AUTH_MODE` | `none` | 否 | 鉴权方式：`bearer`、`hmac` 或 `none`。生产环境请填 `bearer` |
 | `PLATFORM_SHARED_SECRET` | 无 | **是** | 平台与端点共享密钥，需与平台侧配置一致；`AUTH_MODE=none` 时不用 |
-| `MODEL_BASE_URL` | 无 | 否 | OpenAI 兼容的模型 API 地址，如 `https://api.example.com/v1` |
-| `MODEL_API_KEY` | 无 | **是** | 模型 API Key |
-| `MODEL_NAME` | 无 | 否 | 默认模型 ID。留空则退化为确定性规划器，基本无法实战解题 |
+| `MODEL_BASE_URL` | 无 | 否 | OpenAI 兼容的模型 API 地址，如 `https://api.example.com/v1`。hosted 模式下留空会自动尝试 `BENCHMARK_BASE_URL/v1` |
+| `MODEL_API_KEY` | 无 | 否 | 模型 API Key。hosted 模式下留空会自动使用 `BENCHMARK_TOKEN` |
+| `MODEL_NAME` | 无 | 否 | 默认模型 ID。平台通常注入；留空则退化为确定性规划器，基本无法实战解题 |
 
 > `AUTH_MODE` 的代码默认值是 `none`。声明为必填，是为了让平台显式选择；
 > 如果选 `none`，端点将不校验任何请求，仅适合隔离内网。
@@ -47,11 +47,11 @@ check             自检工具链
 | `STRONG_MODEL_AFTER_STEPS` | `5` | 超过该步数后升级到强模型 |
 | `MODEL_INPUT_COST_PER_MILLION` | `0` | 成本核算单价（美元/百万 token），仅统计用 |
 | `MODEL_OUTPUT_COST_PER_MILLION` | `0` | 同上，输出侧 |
-| `MATCH_BUDGET_MS` | `18000000` | 单场比赛总预算（5 小时） |
-| `MATCH_RESERVE_MS` | `900000` | 为最终提交预留的时间 |
-| `MAX_STEPS_PER_TURN` | `5` | 单次 `/v1/turn` 最多执行步数 |
-| `MAX_STEPS_PER_CHALLENGE` | `30` | 单题步数上限 |
-| `NO_PROGRESS_LIMIT` | `3` | 连续无进展多少步后放弃当前思路 |
+| `MATCH_BUDGET_MS` | `21600000` | 单场比赛总预算（6 小时） |
+| `MATCH_RESERVE_MS` | `300000` | 为最终提交预留的时间（5 分钟） |
+| `MAX_STEPS_PER_TURN` | `20` | 单次 `/v1/turn` 最多执行步数 |
+| `MAX_STEPS_PER_CHALLENGE` | `0` | 单题步数上限，`0` 表示不限制（用时间控制） |
+| `NO_PROGRESS_LIMIT` | `0` | 连续无进展放弃阈值，`0` 表示不限制（用时间控制） |
 | `MIN_STEP_MS` | `500` | 单步最小耗时，防止空转 |
 | `IDEMPOTENCY_TTL_SECONDS` | `86400` | 幂等键保留时间 |
 
@@ -99,8 +99,11 @@ check             自检工具链
 | `ARENA_TOKEN_FILE` | 否 | 存有 token 的文件路径 |
 | `ARENA_PROXY` | 否 | `socks5h://user:pass@host:port`，用于访问受限网络 |
 | `ARENA_POC_DIR` | 否 | 预置 PoC 目录，如 `/app/data/pocs` |
-| `MAX_TURNS` | 否 | 每题最大回合数，默认 `12` |
-| `MAX_RUN_SECONDS` | 否 | 整场时间预算，默认 `19800`（5.5 小时），`0` 关闭 |
+| `MAX_TURNS` | 否 | 每题回合安全上限，默认 `0`（不限制，由 wall clock 控制） |
+| `MAX_RUN_SECONDS` | 否 | 整场时间预算，默认 `21000`（5h50m），`0` 关闭 |
+| `MIN_CHALLENGE_SECONDS` | 否 | 每题最少时间片，默认 `600` |
+| `MAX_CHALLENGE_SECONDS` | 否 | 每题时间片上限，`0` 表示按剩余时间均分 |
+| `TURN_DEADLINE_MS` | 否 | 单次 turn 的 deadline，默认 `180000` |
 | `KEEP_ENV` | 否 | `1` = 不关闭题目环境 |
 | `NO_FINISH` | 否 | `1` = 结束后不调用 finish |
 | `WG_CONFIG` | 否 | WireGuard 配置文件路径；仅容器以 root 运行且具备 `NET_ADMIN` 时生效 |

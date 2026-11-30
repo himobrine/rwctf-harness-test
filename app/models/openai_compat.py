@@ -17,39 +17,69 @@ class OpenAICompatModel:
         self,
         *,
         base_url: str,
-        api_key: str,
+        api_key: str = "",
         model: str,
+        benchmark_token: str = "",
         timeout_seconds: float = 30.0,
     ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
+        self.benchmark_token = benchmark_token
         self.model = model
         self.timeout_seconds = timeout_seconds
 
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        if self.benchmark_token:
+            # Hosted sidecars accept the attempt token on every call.
+            headers["BENCHMARK_TOKEN"] = self.benchmark_token
+        return headers
+
+    def _endpoints(self) -> list[str]:
+        endpoints = [f"{self.base_url}/chat/completions"]
+        # Hosted sidecars sometimes expose /chat/completions without the /v1
+        # prefix.  Try it only when the configured base ends in /v1.
+        if self.base_url.endswith("/v1"):
+            endpoints.append(f"{self.base_url[:-3]}/chat/completions")
+        return endpoints
+
     def _post(self, payload: dict[str, Any], timeout_seconds: float) -> httpx.Response:
         timeout = min(self.timeout_seconds, max(0.2, timeout_seconds))
-        response = httpx.post(
-            f"{self.base_url}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-            timeout=timeout,
-        )
+        endpoints = self._endpoints()
+        response: httpx.Response | None = None
+        for index, endpoint in enumerate(endpoints):
+            response = httpx.post(
+                endpoint,
+                headers=self._headers(),
+                json=payload,
+                timeout=timeout,
+            )
+            if response.status_code == 404 and index + 1 < len(endpoints):
+                continue
+            if response.status_code == 200:
+                self.base_url = endpoint.rsplit("/chat/completions", 1)[0]
+                return response
+            break
+        assert response is not None
         # Some OpenAI-compatible providers reject response_format. Retry
         # once without it rather than failing the turn.
         if response.status_code in {400, 422} and "response_format" in payload:
             fallback = {key: value for key, value in payload.items() if key != "response_format"}
-            response = httpx.post(
-                f"{self.base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=fallback,
-                timeout=timeout,
-            )
+            for index, endpoint in enumerate(endpoints):
+                retry = httpx.post(
+                    endpoint,
+                    headers=self._headers(),
+                    json=fallback,
+                    timeout=timeout,
+                )
+                if retry.status_code == 404 and index + 1 < len(endpoints):
+                    continue
+                if retry.status_code == 200:
+                    self.base_url = endpoint.rsplit("/chat/completions", 1)[0]
+                retry.raise_for_status()
+                return retry
         response.raise_for_status()
         return response
 

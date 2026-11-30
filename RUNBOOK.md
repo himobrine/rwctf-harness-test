@@ -70,15 +70,23 @@ docker run --rm --env-file .env \
 
 If the platform starts the container and injects `BENCHMARK_BASE_URL` and
 `BENCHMARK_TOKEN`, it enters solver mode automatically and works through the
-attempt API until `finish` or `MAX_RUN_SECONDS` (default 5.5 h):
+attempt API until `finish` or `MAX_RUN_SECONDS` (default 5h50m). Each
+challenge gets a fair share of the remaining wall clock:
 
 ```bash
 docker logs -f <container>
 ```
 
-Look for `=== <unique_code>` blocks, `submitted N flag(s)` and the final
-`finish` response. An early `attempt token is missing or invalid` means the
-injected token was rejected (404 `task_not_found`).
+Look for `=== <unique_code>` blocks, `challenge time slice: Ns`,
+`submitted N flag(s)` and the final `finish` response. An early
+`attempt token is missing or invalid` means the injected token was rejected
+(404 `task_not_found`).
+
+`model_config` shows whether a real model is connected. `configured=true` means
+the agent is using the model; `configured=false` means it fell back to the
+deterministic planner (which can inspect files but will not solve arbitrary
+challenges). A planner `give_up` is advisory only: the scheduler keeps the
+challenge alive until its wall-clock slice is exhausted.
 
 CI enforces `< 3,000,000,000` uncompressed bytes (`docker save`). The data
 volume must be writable by

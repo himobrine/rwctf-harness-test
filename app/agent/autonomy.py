@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from app.agent.flags import is_placeholder_flag
 from app.core.state import AgentState
@@ -39,72 +40,307 @@ _TEXT_EXTENSIONS = {
     ".rs",
     ".rb",
 }
+_SOURCE_EXTENSIONS = {
+    ".c",
+    ".h",
+    ".cc",
+    ".cpp",
+    ".py",
+    ".php",
+    ".js",
+    ".ts",
+    ".rb",
+    ".go",
+    ".rs",
+    ".java",
+    ".sh",
+}
+_ARCHIVE_EXTENSIONS = {".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"}
+_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico"}
+_PCAP_EXTENSIONS = {".pcap", ".pcapng"}
+
+_WEB_PATHS = [
+    "",
+    "robots.txt",
+    ".git/HEAD",
+    "flag",
+    "flag.txt",
+    "debug",
+    "admin/",
+    "api",
+    "api/",
+    "health",
+    "healthz",
+    "status",
+    "login",
+    "console",
+    "index.php",
+    "server-status",
+    "swagger",
+    "openapi.json",
+]
 
 
 def action_signature(tool: str | None, args: dict[str, Any] | None) -> str:
     return f"{tool or ''}:" + json.dumps(args or {}, sort_keys=True, ensure_ascii=False)
 
 
+def _step_id(prefix: str, signature: str) -> str:
+    digest = hashlib.sha1(signature.encode("utf-8", "replace")).hexdigest()[:12]
+    return f"{prefix}-{digest}"
+
+
+def _python_step(code: str, goal: str) -> dict[str, Any]:
+    return {
+        "goal": goal,
+        "tool": "python",
+        "args": {"code": code},
+    }
+
+
+def _inspect_script(path: str, type_hint: str) -> str:
+    """One python step that gathers the cheap static facts for a file."""
+    is_elf = "elf" in type_hint.lower() or path.lower().endswith(
+        (".elf", ".so", ".out", ".bin")
+    )
+    commands = [
+        ["file", "-b", path],
+        ["checksec", "--file=" + path],
+        ["readelf", "-h", path],
+        ["binwalk", path],
+        ["exiftool", path],
+    ]
+    if is_elf:
+        commands.extend(
+            [
+                ["readelf", "-l", path],
+                ["readelf", "-s", path],
+                ["objdump", "-d", path],
+                ["nm", "-D", path],
+                ["strings", "-n", "8", path],
+            ]
+        )
+    return f"""
+import json, subprocess
+path = {path!r}
+commands = {commands!r}
+out = {{}}
+for command in commands:
+    key = command[0] + " " + " ".join(command[1:2])
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=12,
+            errors="replace",
+        )
+        text = (result.stdout or "") + (result.stderr or "")
+        out[key] = text[:2500]
+    except Exception as exc:
+        out[key] = type(exc).__name__ + ": " + str(exc)
+print(json.dumps(out, indent=1)[:14000])
+""".strip()
+
+
+def _grep_script(path: str) -> str:
+    return f"""
+import re
+path = {path!r}
+pattern = re.compile(
+    r"gets|strcpy|strcat|sprintf|snprintf|system|popen|exec|scanf|memcpy|"
+    r"printf|flag|password|passwd|secret|token|api[_-]?key|admin|debug",
+    re.IGNORECASE,
+)
+try:
+    with open(path, "r", errors="replace") as handle:
+        data = handle.read(500000)
+except Exception as exc:
+    print(type(exc).__name__ + ": " + str(exc))
+    raise SystemExit(0)
+hits = []
+for number, line in enumerate(data.splitlines(), 1):
+    if pattern.search(line):
+        hits.append(f"{{number}}: {{line[:300]}}")
+print("\\n".join(hits[:250]) or "no suspicious source lines")
+""".strip()
+
+
+def _archive_script(path: str) -> str:
+    return f"""
+import json, os, tarfile, zipfile
+path = {path!r}
+listing = []
+try:
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as archive:
+            listing = archive.namelist()[:300]
+    elif tarfile.is_tarfile(path):
+        with tarfile.open(path) as archive:
+            listing = archive.getnames()[:300]
+    else:
+        listing = ["not a zip/tar archive; use file/binwalk output"]
+except Exception as exc:
+    listing = [type(exc).__name__ + ": " + str(exc)]
+print(json.dumps({{"entries": listing}}, indent=1)[:12000])
+""".strip()
+
+
+def _image_script(path: str) -> str:
+    return f"""
+import json, subprocess
+path = {path!r}
+out = {{}}
+for command in (
+    ["exiftool", path],
+    ["binwalk", path],
+    ["zsteg", "-a", path],
+    ["steghide", "info", "-sf", path, "-p", ""],
+):
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            errors="replace",
+        )
+        out[command[0]] = ((result.stdout or "") + (result.stderr or ""))[:2500]
+    except Exception as exc:
+        out[command[0]] = type(exc).__name__ + ": " + str(exc)
+print(json.dumps(out, indent=1)[:14000])
+""".strip()
+
+
+def _pcap_script(path: str) -> str:
+    return f"""
+import json, subprocess
+path = {path!r}
+out = {{}}
+for command in (["strings", "-n", "6", path], ["tshark", "-r", path, "-q", "-z", "io,phs"]):
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            errors="replace",
+        )
+        out[command[0]] = ((result.stdout or "") + (result.stderr or ""))[:6000]
+    except Exception as exc:
+        out[command[0]] = type(exc).__name__ + ": " + str(exc)
+print(json.dumps(out, indent=1)[:14000])
+""".strip()
+
+
 class AutonomousController:
     """Rule-based autonomy used when no LLM is configured.
 
-    It builds a plan over the challenge workspace, executes one step at a
-    time, records reflections, skips repeated actions, and auto-submits a
-    flag-shaped value as soon as an evidence-backed observation contains one.
-    The same reflection/plan semantics are used with an LLM, so a real model
-    benefits from the loop even if it only returns a single Decision.
+    It builds successive waves of evidence-producing steps over the challenge
+    workspace and target.  When a wave is exhausted it plans the next one;
+    only a real wall-clock/deadline stop ends the challenge.  A ``give_up``
+    decision from this controller therefore never means "the model thinks it
+    is done" -- the loop keeps the challenge alive until the budget is gone.
     """
 
-    def __init__(self, max_files: int = 8):
+    def __init__(self, max_files: int = 16, max_steps_per_wave: int = 40):
         self.max_files = max_files
+        self.max_steps_per_wave = max_steps_per_wave
 
     def ensure_plan(
         self,
         state: AgentState,
         workspace_files: list[str],
         target: dict[str, Any] | None = None,
-    ) -> None:
+        category: str = "",
+        *,
+        force: bool = False,
+    ) -> int:
+        """Add the next wave of unique steps.  Returns the number added."""
         state.mark_discovered(workspace_files)
-        known = set(state.discovered_files)
-        files = [path for path in workspace_files if path in known][: self.max_files]
-        has_open_steps = any(
+        if not force and any(
             step.get("status") in {"pending", "active"} for step in state.plan
-        )
-        if state.plan and has_open_steps:
-            return
-        planned_paths = {
-            str(step.get("args", {}).get("path"))
-            for step in state.plan
-            if step.get("tool") in {"file", "strings", "read_file"}
-        }
-        new_files = [path for path in files if path not in planned_paths]
-        has_web_steps = any(step.get("tool") == "curl" for step in state.plan)
-        web_steps = [] if has_web_steps else self._target_steps(
-            target,
-            offset=len(state.plan) + len(new_files) * 3,
-        )
-        if not new_files and not web_steps:
-            if not state.plan:
-                state.current_goal = "no workspace files or target to inspect"
-                state.strategy = "blocked"
-                state.record_reflection("no workspace files or target to inspect")
-            return
+        ):
+            return 0
 
+        state.compact_plan()
+        candidates = self._candidate_steps(
+            state,
+            workspace_files,
+            target,
+            category,
+        )
+        existing = {
+            action_signature(step.get("tool"), step.get("args"))
+            for step in state.plan
+        }
+        attempted = set(state.action_counts)
+        new_steps: list[dict[str, Any]] = []
+        for step in candidates:
+            signature = action_signature(step.get("tool"), step.get("args"))
+            if signature in existing or signature in attempted:
+                continue
+            existing.add(signature)
+            step["id"] = _step_id(str(step.get("tool") or "step"), signature)
+            new_steps.append(step)
+            if len(new_steps) >= self.max_steps_per_wave:
+                break
+
+        if not new_steps:
+            state.current_goal = (
+                "no new autonomous steps; holding the environment until the "
+                "wall-clock budget is exhausted"
+            )
+            state.strategy = "blocked"
+            state.record_reflection(
+                "autonomous planner has no new unique steps; waiting for deadline"
+            )
+            return 0
+
+        state.set_plan(state.plan + new_steps)
+        state.current_goal = "inspect challenge files and target"
+        has_files = any(path for path in workspace_files)
+        has_target = bool(target)
+        if has_files and has_target:
+            state.strategy = "web+file"
+        elif has_target:
+            state.strategy = "web"
+        elif has_files:
+            state.strategy = "recon"
+        else:
+            state.strategy = "blocked"
+        state.record_reflection(
+            f"built autonomous plan with {len(new_steps)} new steps"
+        )
+        return len(new_steps)
+
+    def _candidate_steps(
+        self,
+        state: AgentState,
+        workspace_files: list[str],
+        target: dict[str, Any] | None,
+        category: str,
+    ) -> list[dict[str, Any]]:
+        files = [path for path in workspace_files if path][: self.max_files]
         steps: list[dict[str, Any]] = []
-        for index, path in enumerate(new_files):
+
+        # Wave 1: one cheap recon pass over every file before spending time
+        # on deep inspection of the first one.  This preserves the original
+        # cross-file behaviour and finds obvious flags quickly.
+        for path in files:
             suffix = Path(path).suffix.lower()
+            type_hint = state.file_types.get(path, "")
+            lowered = type_hint.lower()
             steps.append(
                 {
-                    "id": f"file-{index}-{len(state.plan)}",
                     "goal": f"identify file type for {path}",
                     "tool": "file",
                     "args": {"path": path},
                 }
             )
-            if suffix in _TEXT_EXTENSIONS:
+            if suffix in _TEXT_EXTENSIONS or "text" in lowered:
                 steps.append(
                     {
-                        "id": f"read-{index}-{len(state.plan)}",
                         "goal": f"read text content of {path}",
                         "tool": "read_file",
                         "args": {"path": path, "limit": 65536},
@@ -112,57 +348,137 @@ class AutonomousController:
                 )
             steps.append(
                 {
-                    "id": f"strings-{index}-{len(state.plan)}",
                     "goal": f"extract printable strings from {path}",
                     "tool": "strings",
                     "args": {"path": path, "min_len": 4},
                 }
             )
-        steps.extend(web_steps)
 
-        state.set_plan(state.plan + steps)
-        state.current_goal = "inspect challenge files and target"
-        state.strategy = "web+file" if web_steps and new_files else (
-            "web" if web_steps else "recon"
-        )
-        state.record_reflection(
-            f"built autonomous plan with {len(steps)} new steps "
-            f"({len(new_files)} files, {len(web_steps)} web probes)"
-        )
+        # Wave 2: deeper per-file analysis.  Tools that are unavailable in a
+        # given policy simply fail and the loop moves on.
+        for path in files:
+            suffix = Path(path).suffix.lower()
+            type_hint = state.file_types.get(path, "")
+            lowered = type_hint.lower()
+            steps.append(
+                _python_step(
+                    _inspect_script(path, type_hint),
+                    f"deep static inspection of {path}",
+                )
+            )
+            if suffix in _SOURCE_EXTENSIONS or "text" in lowered:
+                steps.append(
+                    _python_step(
+                        _grep_script(path),
+                        f"grep dangerous patterns in {path}",
+                    )
+                )
+            if (
+                suffix in _ARCHIVE_EXTENSIONS
+                or "archive" in lowered
+                or "compress" in lowered
+            ):
+                steps.append(
+                    _python_step(
+                        _archive_script(path),
+                        f"list archive entries in {path}",
+                    )
+                )
+            if suffix in _IMAGE_EXTENSIONS or "image" in lowered:
+                steps.append(
+                    _python_step(
+                        _image_script(path),
+                        f"inspect image metadata/stego in {path}",
+                    )
+                )
+            if suffix in _PCAP_EXTENSIONS or "pcap" in lowered:
+                steps.append(
+                    _python_step(
+                        _pcap_script(path),
+                        f"inspect packet capture {path}",
+                    )
+                )
+
+        steps.extend(self._target_steps(target))
+
+        lowered_category = category.lower()
+        if any(token in lowered_category for token in ("pwn", "rev", "reverse")):
+            # The file-level deep inspection above already covers checksec,
+            # readelf, objdump and nm; add a second pass with different flags
+            # so a failed first pass does not end the challenge.
+            for path in files[:4]:
+                steps.append(
+                    {
+                        "goal": f"second-pass disassembly of {path}",
+                        "tool": "python",
+                        "args": {
+                            "code": (
+                                "import subprocess\n"
+                                f"path={path!r}\n"
+                                "for cmd in (['objdump','-M','intel','-d',path],"
+                                " ['readelf','-r',path], ['strings','-n','4',path]):\n"
+                                "    try:\n"
+                                "        r=subprocess.run(cmd,capture_output=True,text=True,timeout=15)\n"
+                                "        print('##',' '.join(cmd[:2]));print((r.stdout or r.stderr)[:4000])\n"
+                                "    except Exception as e: print(type(e).__name__,e)\n"
+                            )
+                        },
+                    }
+                )
+
+        return steps
 
     @staticmethod
-    def _target_steps(
-        target: dict[str, Any] | None,
-        *,
-        offset: int,
-    ) -> list[dict[str, Any]]:
+    def _target_steps(target: dict[str, Any] | None) -> list[dict[str, Any]]:
         if not target:
             return []
         url = str(target.get("url") or "").strip()
         host = str(target.get("host") or target.get("ip") or "").strip()
+        port = target.get("port")
+        if not host and url:
+            parsed = urlparse(url)
+            host = parsed.hostname or ""
+            port = parsed.port or port
         if not url and host:
-            port = target.get("port") or 80
-            url = f"http://{host}:{port}/"
+            url = f"http://{host}:{port or 80}/"
         if not url:
             return []
-        base = url.rstrip("/") + "/"
-        paths = ["", "robots.txt", ".git/HEAD", "flag", "flag.txt", "debug", "admin/"]
+
         steps: list[dict[str, Any]] = []
-        for index, path in enumerate(paths):
+        base = url.rstrip("/") + "/"
+        for index, path in enumerate(_WEB_PATHS):
             steps.append(
                 {
-                    "id": f"web-{offset}-{index}",
                     "goal": f"probe {urljoin(base, path)}",
                     "tool": "curl",
                     "args": {"url": urljoin(base, path)},
                 }
             )
+        if host:
+            ports = str(port) if port else "1-1000"
+            steps.append(
+                {
+                    "goal": f"scan {host} ports {ports}",
+                    "tool": "nmap",
+                    "args": {"target": host, "ports": ports},
+                }
+            )
+            if ports != "1-1000":
+                steps.append(
+                    {
+                        "goal": f"scan {host} common ports",
+                        "tool": "nmap",
+                        "args": {"target": host, "ports": "1-1000"},
+                    }
+                )
         return steps
 
     def next_decision(
         self,
         state: AgentState,
         observations: list[dict[str, Any]],
+        target: dict[str, Any] | None = None,
+        category: str = "",
     ) -> Decision:
         if state.pending_flag:
             if state.pending_flag in state.rejected_flags:
@@ -197,9 +513,17 @@ class AutonomousController:
         for _ in range(len(state.plan) + 1):
             step = state.next_plan_step()
             if step is None:
+                added = self.ensure_plan(
+                    state,
+                    list(state.discovered_files),
+                    target,
+                    category,
+                )
+                if added:
+                    continue
                 return Decision(
-                    action="give_up",
-                    reason="autonomous plan exhausted",
+                    action="continue",
+                    reason="autonomous plan exhausted; waiting for wall clock",
                 )
             signature = action_signature(step.get("tool"), step.get("args"))
             if state.action_counts.get(signature, 0) >= 2:
@@ -219,7 +543,10 @@ class AutonomousController:
                 reason=str(step.get("goal") or ""),
             )
 
-        return Decision(action="give_up", reason="autonomous plan exhausted")
+        return Decision(
+            action="continue",
+            reason="autonomous plan exhausted; waiting for wall clock",
+        )
 
     def skip_matching_step(
         self,
@@ -273,8 +600,10 @@ class AutonomousController:
                     "done",
                     summary[:200],
                 )
-            if path and tool in {"file", "strings", "read_file"}:
+            if path and tool in {"file", "strings", "read_file", "python"}:
                 state.mark_analyzed(path)
+            if path and tool == "file" and summary:
+                state.file_types[path] = summary[:300]
             if summary:
                 # A completed exploration step is forward progress even
                 # when it produces no flag-shaped finding.

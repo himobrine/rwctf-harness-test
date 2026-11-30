@@ -33,9 +33,18 @@ class HeuristicModel:
 
     def decide(self, request: ModelRequest) -> Decision:
         self.calls += 1
+        challenge = request.challenge if isinstance(request.challenge, dict) else {}
+        target = challenge.get("target")
+        category = str(challenge.get("category") or "")
         self.controller.ensure_plan(
             request.state,
             request.workspace_files,
-            request.challenge.get("target") if isinstance(request.challenge, dict) else None,
+            target,
+            category,
         )
-        return self.controller.next_decision(request.state, request.observations)
+        return self.controller.next_decision(
+            request.state,
+            request.observations,
+            target,
+            category,
+        )

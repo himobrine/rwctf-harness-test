@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from urllib.parse import urlparse
 
 from app.config import Settings
 from app.core.errors import ModelError
@@ -10,6 +11,16 @@ from app.core.metrics import Metrics
 from app.models.base import Decision, ModelClient, ModelRequest
 from app.models.openai_compat import OpenAICompatModel
 from app.models.stub import HeuristicModel
+
+
+def _host_only(url: str) -> str:
+    if not url:
+        return ""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return ""
+    return parsed.netloc or parsed.path
 
 
 class ModelRouter:
@@ -39,10 +50,11 @@ class ModelRouter:
             self.default = injected
             return
 
-        if settings.model_base_url and settings.model_api_key and settings.model_name:
+        if settings.model_base_url and settings.model_name:
             self.default = OpenAICompatModel(
                 base_url=settings.model_base_url,
                 api_key=settings.model_api_key,
+                benchmark_token=settings.model_benchmark_token,
                 model=settings.model_name,
                 timeout_seconds=settings.model_timeout_seconds,
             )
@@ -50,6 +62,7 @@ class ModelRouter:
                 self.fast = OpenAICompatModel(
                     base_url=settings.model_base_url,
                     api_key=settings.model_api_key,
+                    benchmark_token=settings.model_benchmark_token,
                     model=settings.fast_model_name,
                     timeout_seconds=settings.model_timeout_seconds,
                 )
@@ -57,11 +70,24 @@ class ModelRouter:
                 self.strong = OpenAICompatModel(
                     base_url=settings.model_base_url,
                     api_key=settings.model_api_key,
+                    benchmark_token=settings.model_benchmark_token,
                     model=settings.strong_model_name,
                     timeout_seconds=settings.model_timeout_seconds,
                 )
         else:
             self.default = HeuristicModel()
+
+    def describe(self) -> dict[str, object]:
+        configured = self.injected is not None or bool(
+            self.settings.model_base_url and self.settings.model_name
+        )
+        return {
+            "configured": configured,
+            "model": self._name(self.default) if configured else "",
+            "source": self.settings.model_source or ("injected" if self.injected else ""),
+            "base_host": _host_only(self.settings.model_base_url),
+            "key_set": bool(self.settings.model_api_key),
+        }
 
     def _name(self, model: ModelClient) -> str:
         return str(getattr(model, "model", type(model).__name__))
@@ -106,11 +132,15 @@ class ModelRouter:
         started = time.monotonic()
         try:
             decision = selected.decide(request)
-            self._record(
-                selected,
-                "ok",
-                (time.monotonic() - started) * 1000.0,
-                decision,
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            self._record(selected, "ok", elapsed_ms, decision)
+            log_event(
+                self.logger,
+                "model_decision",
+                model=self._name(selected),
+                action=decision.action,
+                reason=(decision.reason or "")[:200],
+                latency_ms=int(elapsed_ms),
             )
             return decision
         except ModelError as exc:

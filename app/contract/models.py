@@ -58,6 +58,9 @@ class TurnRequest(BaseModel):
     challenge_id: str | None = None
     turn: int
     deadline_ms: int = 60000
+    # Hosted solver can ask the agent to drop a terminal (gave_up) state and
+    # retry the challenge with a fresh plan.
+    reset: bool = False
     context: TurnContext = Field(default_factory=TurnContext)
 
 

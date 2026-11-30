@@ -89,6 +89,15 @@ case "$MODE" in
             export LOCAL_AGENT_TOKEN="${PLATFORM_SHARED_SECRET:-}"
         fi
 
+        # Expose the attempt coordinates to the local agent too, so model
+        # auto-discovery can use the same sidecar/token.
+        export BENCHMARK_BASE_URL="${BENCHMARK_BASE_URL:-$SOLVER_BASE_URL}"
+        export ARENA_SOLVER_BASE_URL="$SOLVER_BASE_URL"
+        if [[ -n "$SOLVER_TOKEN" ]]; then
+            export BENCHMARK_TOKEN="${BENCHMARK_TOKEN:-$SOLVER_TOKEN}"
+            export ARENA_SOLVER_TOKEN="$SOLVER_TOKEN"
+        fi
+
         python3 -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" &
         agent_pid=$!
         if ! wait_for_agent; then
@@ -99,17 +108,16 @@ case "$MODE" in
         echo "arena api: $SOLVER_BASE_URL"
 
         # Keep the token out of argv (visible in ps); the solver reads it from env.
-        export ARENA_SOLVER_BASE_URL="$SOLVER_BASE_URL"
-        if [[ -n "$SOLVER_TOKEN" ]]; then
-            export ARENA_SOLVER_TOKEN="$SOLVER_TOKEN"
-        fi
-
         solver_args=(
             --base-url "$SOLVER_BASE_URL"
             --local-agent "http://127.0.0.1:${PORT}"
             --data-dir "$DATA_DIR"
-            --max-turns "${MAX_TURNS:-12}"
+            --max-turns "${MAX_TURNS:-0}"
+            --max-seconds "${MAX_RUN_SECONDS:-21000}"
+            --min-challenge-seconds "${MIN_CHALLENGE_SECONDS:-600}"
         )
+        [[ -n "${MAX_CHALLENGE_SECONDS:-}" ]] && solver_args+=(--max-challenge-seconds "$MAX_CHALLENGE_SECONDS")
+        [[ -n "${TURN_DEADLINE_MS:-}" ]] && solver_args+=(--deadline-ms "$TURN_DEADLINE_MS")
         [[ -n "${ARENA_TOKEN_FILE:-}" ]] && solver_args+=(--token-file "$ARENA_TOKEN_FILE")
         [[ -n "${ARENA_PROXY:-}" ]] && solver_args+=(--proxy "$ARENA_PROXY")
         [[ -n "${ARENA_POC_DIR:-}" ]] && solver_args+=(--poc-dir "$ARENA_POC_DIR")

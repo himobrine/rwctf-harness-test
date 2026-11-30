@@ -338,7 +338,8 @@ docker run --rm \
 
 It lists `/openapi/v1/challenges`, starts every challenge, downloads handouts,
 runs the local agent, submits flags, closes environments and finishes the
-attempt. `MAX_RUN_SECONDS` caps the wall clock (default 5.5 hours).
+attempt. `MAX_RUN_SECONDS` caps the wall clock (default 5h50m), and each
+challenge gets a fair share of the remaining time.
 
 ### Solver mode
 
@@ -376,12 +377,12 @@ All configuration is environment-based. See `.env.example`.
 | `MAX_BODY_BYTES` | `1048576` | Request size limit |
 | `DATA_DIR` | `./data` | SQLite, evidence, workspaces, logs |
 | `TOOLS_CONFIG` | `./tools.yaml` | Tool allowlist and schemas |
-| `MAX_STEPS_PER_TURN` | `5` | ReAct steps per turn |
-| `MAX_STEPS_PER_CHALLENGE` | `30` | Budget across turns |
-| `NO_PROGRESS_LIMIT` | `3` | Abandon after N no-progress steps |
+| `MAX_STEPS_PER_TURN` | `20` | ReAct steps per turn |
+| `MAX_STEPS_PER_CHALLENGE` | `0` | Step cap across turns; `0` = unlimited (time-controlled) |
+| `NO_PROGRESS_LIMIT` | `0` | No-progress cap; `0` = unlimited (time-controlled) |
 | `MIN_STEP_MS` | `500` | Do not start a step with less budget |
 | `IDEMPOTENCY_TTL_SECONDS` | `86400` | Idempotency retention |
-| `MATCH_BUDGET_MS` / `MATCH_RESERVE_MS` | `5h` / `15m` | Match clock and final reserve |
+| `MATCH_BUDGET_MS` / `MATCH_RESERVE_MS` | `6h` / `5m` | Match clock and final reserve |
 | `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_BURST` | `120` / `30` | In-process token bucket |
 | `TRUST_PROXY_HEADERS` | `false` | Use `X-Forwarded-For` behind a trusted proxy |
 | `METRICS_ENABLED` / `METRICS_TOKEN` | `true` / empty | `/metrics` protection |
@@ -405,11 +406,18 @@ All configuration is environment-based. See `.env.example`.
 Secrets can also be supplied as files:
 `PLATFORM_SHARED_SECRET_FILE`, `MODEL_API_KEY_FILE`, `METRICS_TOKEN_FILE`.
 
-If `MODEL_BASE_URL`, `MODEL_API_KEY`, and `MODEL_NAME` are empty, the
-deterministic autonomous planner is used. It builds a per-file plan
-(`file`, `read_file` for text, `strings`), reflects after each observation, and
-auto-submits an evidence-backed flag-shaped token. This keeps the endpoint
-runnable without external model cost.
+If `MODEL_BASE_URL` is empty and the hosted `BENCHMARK_BASE_URL` is present,
+the harness infers an OpenAI-compatible endpoint at `BENCHMARK_BASE_URL/v1`
+and uses `BENCHMARK_TOKEN` as the key. Explicit `MODEL_*` values always win.
+The startup log prints a `model_config` event (names/host only, never secrets)
+so a hosted attempt can be diagnosed with `docker logs`.
+
+If no model is configured, the deterministic autonomous planner is used. It
+builds successive waves of work (`file`, `read_file`, `strings`, deep
+inspection through `python`, archive/image/pcap checks, target probes), reflects
+after each observation, and auto-submits an evidence-backed flag-shaped token.
+An exhausted plan now returns `continue` and the challenge is held until the
+wall-clock slice ends; it never turns into an early `gave_up`.
 
 ### Authentication
 

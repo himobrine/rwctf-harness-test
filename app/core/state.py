@@ -31,6 +31,8 @@ class AgentState:
     action_counts: dict[str, int] = field(default_factory=dict)
     discovered_files: list[str] = field(default_factory=list)
     analyzed_files: list[str] = field(default_factory=list)
+    # File-type facts learned from the `file` tool, keyed by workspace path.
+    file_types: dict[str, str] = field(default_factory=dict)
     pending_flag: str | None = None
     pending_flag_evidence_ref: str | None = None
     pending_flag_confidence: float = 0.0
@@ -133,6 +135,21 @@ class AgentState:
                 step["note"] = note[:500]
         self.touch()
 
+    def compact_plan(self, keep_completed: int = 12) -> None:
+        """Keep open work and a short history so new waves can be appended."""
+        open_steps = [
+            step
+            for step in self.plan
+            if step.get("status") in {"pending", "active"}
+        ]
+        completed = [
+            step
+            for step in self.plan
+            if step.get("status") not in {"pending", "active"}
+        ]
+        self.plan = completed[-max(0, keep_completed):] + open_steps
+        self.touch()
+
     def record_action(self, signature: str) -> int:
         signature = signature[:500]
         count = self.action_counts.get(signature, 0) + 1
@@ -217,6 +234,7 @@ class AgentState:
             "action_counts": self.action_counts,
             "discovered_files": self.discovered_files,
             "analyzed_files": self.analyzed_files,
+            "file_types": self.file_types,
             "pending_flag": self.pending_flag,
             "pending_flag_evidence_ref": self.pending_flag_evidence_ref,
             "pending_flag_confidence": self.pending_flag_confidence,
@@ -249,6 +267,7 @@ class AgentState:
             action_counts=dict(data.get("action_counts") or {}),
             discovered_files=list(data.get("discovered_files") or []),
             analyzed_files=list(data.get("analyzed_files") or []),
+            file_types=dict(data.get("file_types") or {}),
             pending_flag=data.get("pending_flag"),
             pending_flag_evidence_ref=data.get("pending_flag_evidence_ref"),
             pending_flag_confidence=float(data.get("pending_flag_confidence") or 0.0),

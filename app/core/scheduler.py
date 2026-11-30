@@ -37,9 +37,15 @@ class Scheduler:
             and match_remaining_ms <= max(0, match_reserve_ms)
         ):
             return True, "match budget reserve reached"
-        if state.steps_used >= self.max_steps_per_challenge:
+        if (
+            self.max_steps_per_challenge > 0
+            and state.steps_used >= self.max_steps_per_challenge
+        ):
             return True, "step budget exhausted"
-        if state.no_progress_steps >= self.no_progress_limit:
+        if (
+            self.no_progress_limit > 0
+            and state.no_progress_steps >= self.no_progress_limit
+        ):
             return True, "no new confirmed facts"
         if state.status in ("solved", "gave_up"):
             return True, f"challenge is already {state.status}"

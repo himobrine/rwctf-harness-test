@@ -4,6 +4,7 @@ import hashlib
 import logging
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ from app.core.scheduler import Scheduler
 from app.core.state import AgentState
 from app.models.base import Decision, ModelRequest
 from app.models.router import ModelRouter
+from app.models.stub import HeuristicModel
 from app.tools.registry import ToolContext, ToolRegistry
 
 _SAFE_PATH = re.compile(r"[^A-Za-z0-9_.-]")
@@ -72,6 +74,7 @@ class AgentLoop:
         self.match_store = match_store
         self.metrics = metrics
         self.autonomy = autonomy or AutonomousController()
+        self.fallback_model = HeuristicModel(self.autonomy)
         self.cleanup = cleanup or CleanupService(
             tools.process_tracker,
             settings.workspace_dir,
@@ -84,6 +87,17 @@ class AgentLoop:
             return self._run_locked(turn, deadline)
 
     def _run_locked(self, turn: TurnInput, deadline: DeadlineBudget) -> TurnOutcome:
+        if turn.reset:
+            # Hosted solver asks for a clean retry after a terminal state.
+            # The environment may still be open, so drop only agent memory.
+            self.memory.delete(turn.match_id, turn.challenge_id)
+            log_event(
+                self.logger,
+                "memory_reset",
+                match_id=turn.match_id,
+                challenge_id=turn.challenge_id,
+                turn=turn.turn,
+            )
         state = self.memory.get_or_create(turn.match_id, turn.challenge_id)
         if state.status == "solved":
             self.queue.upsert(
@@ -169,7 +183,12 @@ class AgentLoop:
         workspace = self._workspace(turn.match_id, turn.challenge_id)
         self._prepare_attachments(turn, workspace)
         workspace_files = self._list_workspace_files(workspace)
-        self.autonomy.ensure_plan(state, workspace_files, turn.target)
+        self.autonomy.ensure_plan(
+            state,
+            workspace_files,
+            turn.target,
+            turn.category,
+        )
         maybe_compress(state, self.settings.state_compress_bytes)
         self.memory.save(state)
         observations = list(state.observations[-5:])
@@ -228,9 +247,28 @@ class AgentLoop:
                 try:
                     decision = self.model.decide(request)
                 except ModelError as exc:
+                    # A model outage must not end the challenge.  Fall back to
+                    # the deterministic planner for this step and keep the
+                    # wall-clock budget in control.
                     state.last_error = str(exc)
                     state.record_failure("model", str(exc))
-                    break
+                    log_event(
+                        self.logger,
+                        "model_fallback",
+                        level="warning",
+                        match_id=turn.match_id,
+                        challenge_id=turn.challenge_id,
+                        turn=turn.turn,
+                        error=str(exc),
+                    )
+                    try:
+                        decision = self.fallback_model.decide(request)
+                    except Exception as fallback_exc:  # noqa: BLE001
+                        state.record_failure("model_fallback", str(fallback_exc))
+                        decision = Decision(
+                            action="continue",
+                            reason="model and fallback both failed",
+                        )
 
             if not auto_submit:
                 usage.steps += 1
@@ -272,6 +310,9 @@ class AgentLoop:
                         challenge_id=turn.challenge_id,
                         turn=turn.turn,
                         tool=decision.tool,
+                    )
+                    time.sleep(
+                        min(0.5, max(0.0, deadline.remaining_work_ms / 1000.0))
                     )
                     continue
 
@@ -401,6 +442,53 @@ class AgentLoop:
                 )
 
             if decision.action == "give_up":
+                # A planner "plan exhausted" self-stop is advisory only.  The
+                # wall-clock budget decides when the challenge ends; the
+                # planner is asked for another wave instead of closing the
+                # environment after a few steps.  Explicit model give_up for
+                # other reasons is still honoured.
+                reason_text = (decision.reason or "").lower()
+                plan_exhausted = any(
+                    marker in reason_text
+                    for marker in (
+                        "plan exhausted",
+                        "autonomous plan",
+                        "no new autonomous",
+                        "waiting for wall clock",
+                        "waiting for deadline",
+                    )
+                )
+                if (
+                    plan_exhausted
+                    and deadline.can_start_step(self.settings.min_step_ms)
+                    and clock.remaining_ms() > self.settings.match_reserve_ms
+                ):
+                    state.record_failure(
+                        "give_up_ignored",
+                        decision.reason or "model gave up",
+                    )
+                    state.record_reflection(
+                        "ignored give_up while wall-clock budget remains; replanning"
+                    )
+                    self.autonomy.ensure_plan(
+                        state,
+                        workspace_files,
+                        turn.target,
+                        turn.category,
+                        force=True,
+                    )
+                    log_event(
+                        self.logger,
+                        "give_up_ignored",
+                        level="warning",
+                        match_id=turn.match_id,
+                        challenge_id=turn.challenge_id,
+                        turn=turn.turn,
+                        reason=decision.reason,
+                        steps=usage.steps,
+                    )
+                    self.memory.save(state)
+                    continue
                 state.status = "gave_up"
                 state.record_failure("give_up", decision.reason or "model gave up")
                 state.finish_plan("challenge gave up")
@@ -431,9 +519,12 @@ class AgentLoop:
                 )
 
             # action == "continue": record it so repeated no-op decisions
-            # eventually hit the no-progress abandon policy.
+            # eventually hit the no-progress abandon policy.  A short sleep
+            # keeps an exhausted rule-based planner from busy-spinning while
+            # the real budget is still open.
             state.record_failure("continue", decision.reason or "model returned no action")
             self.memory.save(state)
+            time.sleep(min(0.5, max(0.0, deadline.remaining_work_ms / 1000.0)))
 
         if state.status not in {"solved", "gave_up"}:
             abandon, reason = self.scheduler.should_abandon(

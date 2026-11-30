@@ -152,3 +152,70 @@ def test_time_budget() -> None:
         )
         is False
     )
+
+def test_settings_infer_model_from_benchmark(monkeypatch) -> None:
+    for name in (
+        "MODEL_BASE_URL",
+        "MODEL_API_KEY",
+        "MODEL_API_KEY_FILE",
+        "MODEL_NAME",
+        "OPENAI_BASE_URL",
+        "OPENAI_API_BASE",
+        "OPENAI_API_KEY",
+        "OPENAI_MODEL",
+        "BENCHMARK_BASE_URL",
+        "BENCHMARK_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BENCHMARK_BASE_URL", "http://model-proxy.test:8090")
+    monkeypatch.setenv("BENCHMARK_TOKEN", "bench-token")
+    monkeypatch.setenv("MODEL_NAME", "arena-model")
+
+    settings = Settings.from_env()
+
+    assert settings.model_base_url == "http://model-proxy.test:8090/v1"
+    assert settings.model_api_key == "bench-token"
+    assert settings.model_benchmark_token == "bench-token"
+    assert settings.model_name == "arena-model"
+    assert settings.model_source == "benchmark-inferred"
+
+
+def test_router_allows_model_without_api_key() -> None:
+    from app.models.router import ModelRouter
+
+    settings = Settings(
+        model_base_url="http://127.0.0.1:9/v1",
+        model_api_key="",
+        model_name="local-model",
+        model_source="benchmark-inferred",
+    )
+
+    info = ModelRouter(settings).describe()
+
+    assert info["configured"] is True
+    assert info["model"] == "local-model"
+    assert info["key_set"] is False
+
+
+def test_autonomy_replans_instead_of_giving_up() -> None:
+    from app.agent.autonomy import AutonomousController, action_signature
+    from app.core.state import AgentState
+
+    controller = AutonomousController()
+    state = AgentState(match_id="m1", challenge_id="c1")
+    controller.ensure_plan(state, ["a.txt", "b.bin"], None, "misc")
+    assert state.plan
+
+    # Simulate the first wave being fully consumed.
+    for step in list(state.plan):
+        state.action_counts[
+            action_signature(step.get("tool"), step.get("args"))
+        ] = 1
+        state.complete_plan_step(str(step["id"]), "done", "test")
+
+    decision = controller.next_decision(state, [])
+
+    # An exhausted rule-based plan must never become a terminal give_up.
+    assert decision.action != "give_up"
+    assert decision.action == "continue"
+    assert "plan exhausted" in decision.reason

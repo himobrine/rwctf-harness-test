@@ -83,6 +83,12 @@ class MemoryStore:
                 steps=state.steps_used,
             )
 
+    def delete(self, match_id: str, challenge_id: str) -> None:
+        self.db.execute(
+            "DELETE FROM memory WHERE match_id = ? AND challenge_id = ?",
+            (match_id, challenge_id),
+        )
+
     def list_for_match(self, match_id: str) -> list[AgentState]:
         rows = self.db.query_all(
             "SELECT data_json FROM memory WHERE match_id = ? ORDER BY updated_at DESC",

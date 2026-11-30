@@ -25,18 +25,18 @@ env:
     description: 平台与端点共享密钥，AUTH_MODE=none 时不用
 
   - name: MODEL_BASE_URL
-    required: true
+    required: false
     default: ""
     secret: false
     modes: [endpoint, solver]
-    description: OpenAI 兼容模型 API 地址
+    description: OpenAI 兼容模型 API 地址；hosted 模式留空自动尝试 BENCHMARK_BASE_URL/v1
 
   - name: MODEL_API_KEY
-    required: true
+    required: false
     default: ""
     secret: true
     modes: [endpoint, solver]
-    description: 模型 API Key
+    description: 模型 API Key；hosted 模式留空自动使用 BENCHMARK_TOKEN
 
   - name: MODEL_NAME
     required: true
@@ -83,11 +83,11 @@ env:
   - {name: STRONG_MODEL_AFTER_STEPS, required: false, default: "5", secret: false, description: 超过该步数升级到强模型}
   - {name: MODEL_INPUT_COST_PER_MILLION, required: false, default: "0", secret: false, description: 输入成本单价，美元/百万 token}
   - {name: MODEL_OUTPUT_COST_PER_MILLION, required: false, default: "0", secret: false, description: 输出成本单价，美元/百万 token}
-  - {name: MATCH_BUDGET_MS, required: false, default: "18000000", secret: false, description: 单场总预算，默认 5 小时}
-  - {name: MATCH_RESERVE_MS, required: false, default: "900000", secret: false, description: 为最终提交预留的时间}
-  - {name: MAX_STEPS_PER_TURN, required: false, default: "5", secret: false, description: 单次 turn 最大步数}
-  - {name: MAX_STEPS_PER_CHALLENGE, required: false, default: "30", secret: false, description: 单题步数上限}
-  - {name: NO_PROGRESS_LIMIT, required: false, default: "3", secret: false, description: 连续无进展放弃阈值}
+  - {name: MATCH_BUDGET_MS, required: false, default: "21600000", secret: false, description: 单场总预算，默认 6 小时}
+  - {name: MATCH_RESERVE_MS, required: false, default: "300000", secret: false, description: 为最终提交预留的时间，默认 5 分钟}
+  - {name: MAX_STEPS_PER_TURN, required: false, default: "20", secret: false, description: 单次 turn 最大步数}
+  - {name: MAX_STEPS_PER_CHALLENGE, required: false, default: "0", secret: false, description: 单题步数上限，0 表示不限制}
+  - {name: NO_PROGRESS_LIMIT, required: false, default: "0", secret: false, description: 连续无进展放弃阈值，0 表示不限制}
   - {name: MIN_STEP_MS, required: false, default: "500", secret: false, description: 单步最小耗时}
   - {name: IDEMPOTENCY_TTL_SECONDS, required: false, default: "86400", secret: false, description: 幂等键保留时间}
 
@@ -151,8 +151,11 @@ env:
     description: 存放 Arena Token 的文件路径
   - {name: ARENA_PROXY, required: false, default: "", secret: true, description: SOCKS5 代理，socks5h://user:pass@host:port}
   - {name: ARENA_POC_DIR, required: false, default: "", secret: false, description: 预置 PoC 目录}
-  - {name: MAX_TURNS, required: false, default: "12", secret: false, description: 每题最大回合数}
-  - {name: MAX_RUN_SECONDS, required: false, default: "19800", secret: false, description: 整场时间预算，0 表示不限制}
+  - {name: MAX_TURNS, required: false, default: "0", secret: false, description: 每题回合安全上限，0 表示不限制}
+  - {name: MAX_RUN_SECONDS, required: false, default: "21000", secret: false, description: 整场时间预算，0 表示不限制}
+  - {name: MIN_CHALLENGE_SECONDS, required: false, default: "600", secret: false, description: 每题最少时间片}
+  - {name: MAX_CHALLENGE_SECONDS, required: false, default: "0", secret: false, description: 每题时间片上限，0 表示按剩余时间均分}
+  - {name: TURN_DEADLINE_MS, required: false, default: "180000", secret: false, description: 单次 turn 的 deadline}
   - {name: KEEP_ENV, required: false, default: "0", secret: false, description: 1=不关闭题目环境}
   - {name: NO_FINISH, required: false, default: "0", secret: false, description: 1=结束后不调用 finish}
   - {name: WG_CONFIG, required: false, default: "", secret: false, description: WireGuard 配置路径，需 root 与 NET_ADMIN}

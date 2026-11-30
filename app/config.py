@@ -57,15 +57,17 @@ class Settings:
     hmac_window_seconds: int = 300
     max_body_bytes: int = 1_048_576
 
-    max_steps_per_turn: int = 5
-    max_steps_per_challenge: int = 30
-    no_progress_limit: int = 3
+    # Wall-clock control is the only hard stop.  Step/no-progress limits are
+    # optional safety rails and default to disabled (0).
+    max_steps_per_turn: int = 20
+    max_steps_per_challenge: int = 0
+    no_progress_limit: int = 0
     min_step_ms: int = 500
     idempotency_ttl_seconds: int = 86_400
 
-    # Match-level budget (default 5 hours) and reserve for final submission.
-    match_budget_ms: int = 5 * 60 * 60 * 1000
-    match_reserve_ms: int = 15 * 60 * 1000
+    # Match-level budget (default 6 hours) and reserve for final submission.
+    match_budget_ms: int = 6 * 60 * 60 * 1000
+    match_reserve_ms: int = 5 * 60 * 1000
 
     # Public endpoint protections.
     rate_limit_per_minute: int = 120
@@ -85,6 +87,10 @@ class Settings:
     model_base_url: str = ""
     model_api_key: str = ""
     model_name: str = ""
+    # Present only when MODEL_API_KEY was inferred from BENCHMARK_TOKEN.
+    model_benchmark_token: str = ""
+    # "env", "benchmark-inferred", or "" (heuristic fallback).
+    model_source: str = ""
     fast_model_name: str = ""
     strong_model_name: str = ""
     model_timeout_seconds: float = 30.0
@@ -114,10 +120,12 @@ class Settings:
             raise ValueError(f"unsupported AUTH_MODE: {self.auth_mode}")
         if self.max_body_bytes <= 0:
             raise ValueError("MAX_BODY_BYTES must be positive")
-        if self.max_steps_per_turn <= 0 or self.max_steps_per_challenge <= 0:
-            raise ValueError("step budgets must be positive")
-        if self.no_progress_limit <= 0:
-            raise ValueError("NO_PROGRESS_LIMIT must be positive")
+        if self.max_steps_per_turn <= 0:
+            raise ValueError("MAX_STEPS_PER_TURN must be positive")
+        if self.max_steps_per_challenge < 0:
+            raise ValueError("MAX_STEPS_PER_CHALLENGE must be >= 0")
+        if self.no_progress_limit < 0:
+            raise ValueError("NO_PROGRESS_LIMIT must be >= 0")
         if self.auth_mode in {"bearer", "hmac"} and not self.platform_secret:
             raise ValueError("PLATFORM_SHARED_SECRET is required for bearer/hmac auth")
         if self.match_budget_ms <= self.match_reserve_ms:
@@ -175,6 +183,43 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        benchmark_base = (
+            os.getenv("BENCHMARK_BASE_URL", "").strip()
+            or os.getenv("ARENA_SOLVER_BASE_URL", "").strip()
+        ).rstrip("/")
+        benchmark_token = (
+            os.getenv("BENCHMARK_TOKEN", "").strip()
+            or os.getenv("ARENA_SOLVER_TOKEN", "").strip()
+        )
+        explicit_model_base = (
+            os.getenv("MODEL_BASE_URL", "").strip()
+            or os.getenv("OPENAI_BASE_URL", "").strip()
+            or os.getenv("OPENAI_API_BASE", "").strip()
+        )
+        explicit_model_key = (
+            _secret_from_env("MODEL_API_KEY", "MODEL_API_KEY_FILE")
+            or os.getenv("OPENAI_API_KEY", "").strip()
+        )
+        model_base = explicit_model_base
+        model_key = explicit_model_key
+        model_benchmark_token = ""
+        model_source = "env" if explicit_model_base else ""
+        if not model_base and benchmark_base:
+            # The hosted sidecar is named model-proxy and exposes the Arena
+            # contract; most deployments also expose an OpenAI-compatible
+            # /v1 endpoint on the same host.
+            model_base = benchmark_base + "/v1"
+            model_source = "benchmark-inferred"
+        if not model_key and benchmark_token:
+            model_key = benchmark_token
+            model_benchmark_token = benchmark_token
+            if not model_source:
+                model_source = "benchmark-inferred"
+        model_name = (
+            os.getenv("MODEL_NAME", "").strip()
+            or os.getenv("OPENAI_MODEL", "").strip()
+        )
+
         return cls(
             host=os.getenv("HOST", "0.0.0.0"),
             port=_env_int("PORT", 8000),
@@ -187,13 +232,13 @@ class Settings:
             ),
             hmac_window_seconds=_env_int("HMAC_WINDOW_SECONDS", 300),
             max_body_bytes=_env_int("MAX_BODY_BYTES", 1_048_576),
-            max_steps_per_turn=_env_int("MAX_STEPS_PER_TURN", 5),
-            max_steps_per_challenge=_env_int("MAX_STEPS_PER_CHALLENGE", 30),
-            no_progress_limit=_env_int("NO_PROGRESS_LIMIT", 3),
+            max_steps_per_turn=_env_int("MAX_STEPS_PER_TURN", 20),
+            max_steps_per_challenge=_env_int("MAX_STEPS_PER_CHALLENGE", 0),
+            no_progress_limit=_env_int("NO_PROGRESS_LIMIT", 0),
             min_step_ms=_env_int("MIN_STEP_MS", 500),
             idempotency_ttl_seconds=_env_int("IDEMPOTENCY_TTL_SECONDS", 86_400),
-            match_budget_ms=_env_int("MATCH_BUDGET_MS", 5 * 60 * 60 * 1000),
-            match_reserve_ms=_env_int("MATCH_RESERVE_MS", 15 * 60 * 1000),
+            match_budget_ms=_env_int("MATCH_BUDGET_MS", 6 * 60 * 60 * 1000),
+            match_reserve_ms=_env_int("MATCH_RESERVE_MS", 5 * 60 * 1000),
             rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 120),
             rate_limit_burst=_env_int("RATE_LIMIT_BURST", 30),
             trust_proxy_headers=_env_bool("TRUST_PROXY_HEADERS", False),
@@ -204,19 +249,11 @@ class Settings:
             evidence_ttl_seconds=_env_int("EVIDENCE_TTL_SECONDS", 7 * 24 * 60 * 60),
             evidence_max_bytes=_env_int("EVIDENCE_MAX_BYTES", 2 * 1024 * 1024 * 1024),
             state_compress_bytes=_env_int("STATE_COMPRESS_BYTES", 32 * 1024),
-            model_base_url=(
-                os.getenv("MODEL_BASE_URL", "").strip()
-                or os.getenv("OPENAI_BASE_URL", "").strip()
-                or os.getenv("OPENAI_API_BASE", "").strip()
-            ),
-            model_api_key=(
-                _secret_from_env("MODEL_API_KEY", "MODEL_API_KEY_FILE")
-                or os.getenv("OPENAI_API_KEY", "").strip()
-            ),
-            model_name=(
-                os.getenv("MODEL_NAME", "").strip()
-                or os.getenv("OPENAI_MODEL", "").strip()
-            ),
+            model_base_url=model_base,
+            model_api_key=model_key,
+            model_name=model_name,
+            model_benchmark_token=model_benchmark_token,
+            model_source=model_source,
             fast_model_name=os.getenv("FAST_MODEL_NAME", "").strip(),
             strong_model_name=os.getenv("STRONG_MODEL_NAME", "").strip(),
             model_timeout_seconds=_env_float("MODEL_TIMEOUT_SECONDS", 30.0),

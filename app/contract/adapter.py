@@ -21,6 +21,7 @@ class TurnInput:
     target: dict[str, Any] | None
     observation: Any | None
     trace_id: str
+    reset: bool = False
 
 
 def to_turn_input(
@@ -48,6 +49,7 @@ def to_turn_input(
         target=context.target.model_dump() if context.target else None,
         observation=context.observation,
         trace_id=trace_id,
+        reset=bool(request.reset),
     )
 
 

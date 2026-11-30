@@ -181,14 +181,36 @@ def main() -> int:
         default="",
         help="submit prebuilt PoC files named <unique_code>.<ext> instead of using the local agent",
     )
-    parser.add_argument("--max-turns", type=int, default=12)
+    parser.add_argument(
+        "--max-turns",
+        type=int,
+        default=int(os.getenv("MAX_TURNS", "0") or 0),
+        help="safety cap per flag; 0 disables (wall clock still applies)",
+    )
     parser.add_argument(
         "--max-seconds",
         type=float,
-        default=float(os.getenv("MAX_RUN_SECONDS", "19800") or 0),
+        default=float(os.getenv("MAX_RUN_SECONDS", "21000") or 0),
         help="overall wall-clock budget for the attempt (0 disables)",
     )
-    parser.add_argument("--deadline-ms", type=int, default=60_000)
+    parser.add_argument(
+        "--min-challenge-seconds",
+        type=float,
+        default=float(os.getenv("MIN_CHALLENGE_SECONDS", "600") or 0),
+        help="minimum wall-clock slice per challenge",
+    )
+    parser.add_argument(
+        "--max-challenge-seconds",
+        type=float,
+        default=float(os.getenv("MAX_CHALLENGE_SECONDS", "0") or 0),
+        help="optional cap per challenge (0 = share of remaining budget)",
+    )
+    parser.add_argument(
+        "--deadline-ms",
+        type=int,
+        default=int(os.getenv("TURN_DEADLINE_MS", "180000") or 0),
+        help="per-turn deadline; 0 derives from the remaining attempt clock",
+    )
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--show-help", action="store_true")
@@ -282,14 +304,34 @@ def main() -> int:
             if args.dry_run:
                 return 0
 
-            for challenge in challenges:
-                if challenge.solved:
-                    continue
+            unsolved = [item for item in challenges if not item.solved]
+            for index, challenge in enumerate(unsolved):
                 if time_budget_exhausted(args, started_at):
                     print("attempt time budget exhausted; stopping")
                     break
+                now = time.monotonic()
+                if args.max_seconds > 0:
+                    remaining = max(0.0, started_at + args.max_seconds - now)
+                else:
+                    remaining = float("inf")
+                if remaining <= 1.0:
+                    print("attempt time budget exhausted; stopping")
+                    break
+                remaining_challenges = max(1, len(unsolved) - index)
+                if remaining == float("inf"):
+                    share = args.max_challenge_seconds or 3600.0
+                else:
+                    share = remaining / remaining_challenges
+                budget = max(args.min_challenge_seconds, share)
+                if args.max_challenge_seconds > 0:
+                    budget = min(budget, args.max_challenge_seconds)
+                if remaining != float("inf"):
+                    budget = min(budget, remaining)
+                challenge_deadline = time.monotonic() + budget
+
                 code = challenge.unique_code
                 print(f"\n=== {code} {challenge.name} ===")
+                print(f"challenge time slice: {int(budget)}s")
                 try:
                     started = start_challenge(arena, code)
                 except ArenaError as exc:
@@ -323,10 +365,10 @@ def main() -> int:
                 workspace = workspace_root / safe_component(code)
                 workspace.mkdir(parents=True, exist_ok=True)
                 used_names: set[str] = set()
-                for index, handout in enumerate(files):
-                    name = _SAFE.sub("_", handout.name)[:120] or f"file-{index}"
+                for file_index, handout in enumerate(files):
+                    name = _SAFE.sub("_", handout.name)[:120] or f"file-{file_index}"
                     if name in used_names:
-                        name = f"{index}-{name}"
+                        name = f"{file_index}-{name}"
                     used_names.add(name)
                     try:
                         arena.download(handout, workspace / name, code)
@@ -336,20 +378,20 @@ def main() -> int:
 
                 submitted = 0
                 turn = 1
-                for _ in range(max(1, min(challenge.flag_count, 4))):
-                    if time_budget_exhausted(args, started_at):
-                        print("attempt time budget exhausted; stopping")
-                        break
-                    result = run_local_agent(
+                while time.monotonic() < challenge_deadline:
+                    result, turn = run_local_agent(
                         args,
                         local_headers,
                         challenge,
                         target,
                         turn_start=turn,
+                        deadline_at=challenge_deadline,
                     )
-                    turn += args.max_turns
                     if result is None:
                         break
+                    if not result:
+                        print("agent returned an empty flag; continuing")
+                        continue
                     print(f"candidate flag: {result}")
                     payload = submit_flag(arena, code, result)
                     if payload is None:
@@ -359,7 +401,7 @@ def main() -> int:
                     if flag_completed(payload, challenge):
                         break
                 if submitted == 0:
-                    print("no flag; challenge remains in_progress/gave_up")
+                    print("no flag within this challenge's time slice")
                 else:
                     print(f"submitted {submitted} flag(s)")
                 close_environment(arena, code, keep=args.keep_env)
@@ -389,25 +431,46 @@ def run_local_agent(
     target: dict[str, Any] | None,
     *,
     turn_start: int,
-) -> str | None:
+    deadline_at: float,
+) -> tuple[str | None, int]:
+    """Drive the local agent until it finds a flag or the wall clock expires.
+
+    A ``gave_up`` response is never allowed to end the challenge: the solver
+    asks the agent to reset its memory and tries again while the challenge
+    time slice is still open.  Only the real monotonic deadline stops us.
+    """
     challenge_payload: dict[str, Any] = {
         "category": challenge.category,
         "description": challenge.description,
         "points": challenge.points,
         "flag_format": challenge.flag_format,
     }
-    for turn in range(turn_start, turn_start + args.max_turns):
+    turn = turn_start
+    reset_next = False
+    errors = 0
+    max_turns = int(getattr(args, "max_turns", 0) or 0)
+    turns_sent = 0
+
+    while time.monotonic() < deadline_at:
+        remaining_ms = int(max(0.0, deadline_at - time.monotonic()) * 1000)
+        if remaining_ms < 2_000:
+            break
+        turn_deadline_ms = int(getattr(args, "deadline_ms", 0) or 0) or remaining_ms
+        turn_deadline_ms = max(1_000, min(turn_deadline_ms, remaining_ms))
+
         payload = {
             "type": "turn",
             "match_id": args.match_id,
             "challenge_id": challenge.unique_code,
             "turn": turn,
-            "deadline_ms": args.deadline_ms,
+            "deadline_ms": turn_deadline_ms,
+            "reset": reset_next,
             "context": {
                 "challenge": challenge_payload,
                 "target": target,
             },
         }
+        reset_next = False
         request_headers = {
             **headers,
             "Idempotency-Key": f"{args.match_id}:{challenge.unique_code}:{turn}",
@@ -417,27 +480,66 @@ def run_local_agent(
                 f"{args.local_agent}/v1/turn",
                 headers=request_headers,
                 json=payload,
-                timeout=max(10.0, args.deadline_ms / 1000.0 + 5.0),
+                timeout=max(10.0, turn_deadline_ms / 1000.0 + 10.0),
             )
         except httpx.HTTPError as exc:
+            errors += 1
             print(f"local turn failed: {exc}")
-            return None
+            if errors >= 3:
+                return None, turn
+            time.sleep(min(2.0, max(0.2, deadline_at - time.monotonic())))
+            continue
+
         if response.status_code >= 400:
+            errors += 1
             print(f"local turn HTTP {response.status_code}: {response.text[:300]}")
-            return None
+            if response.status_code in {409, 429} and errors < 5:
+                time.sleep(1.0)
+                continue
+            if errors >= 3:
+                return None, turn
+            time.sleep(1.0)
+            continue
+
+        errors = 0
         body = response.json()
         status = body.get("status")
+        usage = body.get("usage") or {}
         print(
             f"turn {turn}: {status} "
-            f"steps={body.get('usage', {}).get('steps')} "
-            f"tools={body.get('usage', {}).get('tool_calls')}"
+            f"steps={usage.get('steps')} "
+            f"tools={usage.get('tool_calls')}"
         )
         if status == "solved" and body.get("flag"):
-            return str(body["flag"].get("value") or "")
-        if status in {"gave_up", "error"}:
-            return None
+            value = str(body["flag"].get("value") or "")
+            if value:
+                return value, turn + 1
+        if status == "gave_up":
+            print("agent gave up; resetting its state and continuing")
+            reset_next = True
+            turn += 1
+            turns_sent += 1
+            if max_turns > 0 and turns_sent >= max_turns:
+                print("MAX_TURNS safety cap reached")
+                return None, turn
+            time.sleep(0.5)
+            continue
+        if status == "error":
+            errors += 1
+            if errors >= 3:
+                return None, turn
+            time.sleep(1.0)
+            turn += 1
+            continue
+
+        turn += 1
+        turns_sent += 1
+        if max_turns > 0 and turns_sent >= max_turns:
+            print("MAX_TURNS safety cap reached")
+            return None, turn
         time.sleep(0.2)
-    return None
+
+    return None, turn
 
 
 def find_poc(directory: Path, challenge: ArenaChallenge) -> Path | None:
